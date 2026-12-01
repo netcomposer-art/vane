@@ -62,6 +62,8 @@ export const LANE_RATES = RATES.filter((r) => r.value >= 2);
 export interface LaneState {
   /** Stable per lane (1, 2, …): never reused while the lane lives. */
   id: number;
+  /** The player's name for it (Peter, 2026-12-01: double-click the title); empty: "Lane n". */
+  name: string;
   /** The instance this lane plays ("astrid-synth#1"), or null. */
   target: string | null;
   source: LaneSource;
@@ -105,6 +107,7 @@ export { SLIDERS, type SliderKey } from "./sliders";
 export function defaultLane(id: number, target: string | null = null): LaneState {
   return {
     id,
+    name: "",
     target,
     source: "chord",
     root: 0,
@@ -146,6 +149,7 @@ function sanitizeLane(raw: unknown, fallbackId: number): LaneState {
     : [];
   return {
     id: int(r.id, 1, 9999, fallbackId),
+    name: typeof r.name === "string" ? cleanName(r.name) : "",
     target: typeof r.target === "string" && r.target ? r.target.slice(0, 64) : null,
     source: r.source === "scale" ? "scale" : "chord",
     root: int(r.root, 0, 11, d.root),
@@ -186,6 +190,14 @@ export function sanitizeState(raw: unknown): VaneState {
   return { v: 1, taper: "db", lanes, selected, mod: sanitizeMod(r.mod) };
 }
 
+export const NAME_MAX = 24;
+/** A lane name as kept: one line, trimmed, at most NAME_MAX characters. */
+export const cleanName = (v: string) => v.replace(/\s+/g, " ").trim().slice(0, NAME_MAX);
+/** What a lane is called: its name, or "Lane n" by its place. */
+export function laneLabel(state: VaneState, l: LaneState): string {
+  return l.name || `Lane ${state.lanes.indexOf(l) + 1}`;
+}
+
 /** A copy of the state with one lane changed. */
 export function patchLane(state: VaneState, id: number, patch: Partial<LaneState>): VaneState {
   return { ...state, lanes: state.lanes.map((l) => (l.id === id ? { ...l, ...patch, id } : l)) };
@@ -198,7 +210,7 @@ export function addLane(state: VaneState): VaneState | null {
     state.lanes.find((l) => l.id === state.selected) ?? state.lanes[state.lanes.length - 1];
   const id = Math.max(0, ...state.lanes.map((l) => l.id)) + 1;
   const lane: LaneState = from
-    ? { ...from, id, shapes: [...from.shapes], mute: false, solo: false }
+    ? { ...from, id, name: "", shapes: [...from.shapes], mute: false, solo: false }
     : defaultLane(id);
   return { ...state, lanes: [...state.lanes, lane], selected: id };
 }
@@ -229,7 +241,13 @@ export function clearLane(state: VaneState, id: number): VaneState {
   const l = state.lanes.find((x) => x.id === id);
   if (!l) return state;
   const fresh = defaultLane(id, l.target);
-  return patchLane(state, id, { ...fresh, level: l.level, mute: l.mute, solo: l.solo });
+  return patchLane(state, id, {
+    ...fresh,
+    name: l.name,
+    level: l.level,
+    mute: l.mute,
+    solo: l.solo,
+  });
 }
 
 /** Delete a lane. The last one is cleared instead (VANE always has a lane). */

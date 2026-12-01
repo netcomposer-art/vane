@@ -86,3 +86,20 @@ describe("Level and Clear (Peter, 2026-12-01)", () => {
     expect(removeLane(s, 1).lanes[0].chord).toBe("major");
   });
 });
+
+describe("Lane names (Peter, 2026-12-01)", () => {
+  it("a name is one trimmed line, at most 24 characters; empty is Lane n; Clear keeps it, a new lane has none", async () => {
+    const { addLane, cleanName, clearLane, defaultState, laneLabel, patchLane, sanitizeState } =
+      await import("../src/state");
+    expect(cleanName("  Low\n  pulse  ")).toBe("Low pulse");
+    expect(cleanName("x".repeat(40))).toHaveLength(24);
+    let s = patchLane(defaultState(), 1, { name: "Low pulse" });
+    expect(laneLabel(s, s.lanes[0])).toBe("Low pulse");
+    expect(clearLane(s, 1).lanes[0].name).toBe("Low pulse");
+    s = addLane(s)!;
+    expect(laneLabel(s, s.lanes[1])).toBe("Lane 2");
+    expect(sanitizeState({ v: 1, taper: "db", lanes: [{ id: 1, name: 7 }] }).lanes[0].name).toBe(
+      "",
+    );
+  });
+});

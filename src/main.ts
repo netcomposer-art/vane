@@ -50,6 +50,7 @@ import {
   LANE_RATES,
   type LaneState,
   MAX_LANES,
+  NAME_MAX,
   NOTE_NAMES,
   OCTAVE_MAX,
   OCTAVE_MIN,
@@ -61,9 +62,11 @@ import {
   type VaneState,
   addLane,
   audible,
+  cleanName,
   clearLane,
   defaultState,
   gainFromFader,
+  laneLabel,
   laneSettings,
   levelText,
   nextShape,
@@ -350,8 +353,7 @@ function laneSlider(l: LaneState, key: SliderKey, index: number): HTMLElement {
   s.el.classList.add("vane-slider");
   s.el.style.setProperty("--vane-ramp", `var(--nc-ui-slider-ramp-${index + 1})`);
   paintFill(s.el, l[key]);
-  if (l.id === state.selected)
-    s.el.append(h("span", { class: "vane-knob", "aria-hidden": "true" }, `K${index + 1}`));
+  s.el.append(h("span", { class: "vane-knob", "aria-hidden": "true" }, `K${index + 1}`));
   return s.el;
 }
 function paintFill(el: HTMLElement, v: number): void {
@@ -371,11 +373,20 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
   const selected = l.id === state.selected;
   const name = h(
     "button",
-    { class: "vane-name", type: "button", "aria-pressed": selected ? "true" : "false" },
-    `Lane ${state.lanes.indexOf(l) + 1}`,
+    {
+      class: "vane-name",
+      type: "button",
+      "aria-pressed": selected ? "true" : "false",
+      title: "Double-click to rename",
+    },
+    laneLabel(state, l),
   );
-  name.addEventListener("click", () => {
-    if (state.selected !== l.id) apply({ ...state, selected: l.id });
+  name.addEventListener("dblclick", () => rename(l.id, name));
+  name.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === "F2") {
+      e.preventDefault();
+      rename(l.id, name);
+    }
   });
   const plays = list.length
     ? select(
@@ -497,10 +508,11 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
   remove.setAttribute("title", "Delete lane");
   remove.addEventListener("click", () => deleteLane(l.id));
 
-  return h(
+  const row = h(
     "div",
     {
       class: "vane-row",
+      "data-lane": String(l.id),
       "data-selected": selected ? "true" : undefined,
       "data-muted": l.mute ? "true" : undefined,
     },
@@ -537,6 +549,54 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
       ),
     ),
   );
+  // Anywhere in the row selects the lane (Peter, 2026-12-01), without rebuilding it under the pointer.
+  row.addEventListener("pointerdown", () => selectLane(l.id), true);
+  row.addEventListener("focusin", () => selectLane(l.id));
+  return row;
+}
+
+/** Select a lane in place: the rows' marks and the strip below follow; the controls stay as they are. */
+function selectLane(id: number): void {
+  if (state.selected === id) return;
+  state = { ...state, selected: id };
+  save();
+  for (const r of table.querySelectorAll<HTMLElement>(".vane-row")) {
+    const on = r.dataset.lane === String(id);
+    r.toggleAttribute("data-selected", on);
+    r.querySelector(".vane-name")?.setAttribute("aria-pressed", String(on));
+  }
+  paintDetail();
+  paintStatus();
+}
+
+/** Rename a lane in place: Enter or leaving keeps it, Escape cancels; empty returns it to "Lane n". */
+function rename(id: number, button: HTMLElement): void {
+  const l = state.lanes.find((x) => x.id === id);
+  if (!l) return;
+  const input = h("input", {
+    class: "vane-rename",
+    type: "text",
+    maxlength: String(NAME_MAX),
+    "aria-label": "Lane name",
+    placeholder: `Lane ${state.lanes.indexOf(l) + 1}`,
+  });
+  input.value = l.name;
+  let done = false;
+  const finish = (keep: boolean) => {
+    if (done) return;
+    done = true;
+    if (keep && cleanName(input.value) !== l.name) setLane(id, { name: cleanName(input.value) });
+    else paint();
+  };
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") finish(false);
+  });
+  input.addEventListener("blur", () => finish(true));
+  button.replaceWith(input);
+  input.focus();
+  input.select();
 }
 
 /** Clear and Delete keep one step of Undo (shown in the selected lane's strip for a few seconds). */
@@ -554,15 +614,11 @@ function withUndo(label: string, next: VaneState): void {
   apply(next);
 }
 function deleteLane(id: number): void {
-  const n = state.lanes.findIndex((l) => l.id === id) + 1;
-  withUndo(
-    state.lanes.length > 1 ? `Lane ${n} deleted` : `Lane ${n} cleared`,
-    removeLane(state, id),
-  );
+  const n = laneLabel(state, lane(id));
+  withUndo(state.lanes.length > 1 ? `${n} deleted` : `${n} cleared`, removeLane(state, id));
 }
 function clearSelected(): void {
-  const n = state.lanes.findIndex((l) => l.id === state.selected) + 1;
-  withUndo(`Lane ${n} cleared`, clearLane(state, state.selected));
+  withUndo(`${laneLabel(state, lane(state.selected))} cleared`, clearLane(state, state.selected));
 }
 
 function paintTable(): void {
@@ -607,7 +663,7 @@ function paintDetail(): void {
     ),
   );
   detail.replaceChildren(
-    h("span", { class: "vane-detail-title" }, `Lane ${n} · Shape moves through`),
+    h("span", { class: "vane-detail-title" }, `${laneLabel(state, l)} · Shape moves through`),
     ...picks.flatMap((p, i) =>
       i ? [h("span", { class: "vane-arrow", "aria-hidden": "true" }, "→"), p] : [p],
     ),
@@ -650,7 +706,7 @@ function paintWeave(): void {
       h(
         "span",
         { class: "vane-weave-name" },
-        `Lane ${i + 1}`,
+        laneLabel(state, l),
         h("span", { class: "vane-meter" }, ` ${l.barBeats}/${l.beatUnit}`),
       ),
       c,
@@ -1150,7 +1206,7 @@ function paintMod(): void {
     "Applies to",
     [
       { value: "all", label: "All lanes" },
-      ...state.lanes.map((l, i) => ({ value: String(l.id), label: `Lane ${i + 1}` })),
+      ...state.lanes.map((l, i) => ({ value: String(l.id), label: laneLabel(state, l) })),
     ],
     state.mod.lane === null || !state.lanes.some((l) => l.id === state.mod.lane)
       ? "all"
@@ -1304,7 +1360,7 @@ function paintStatus(): void {
             ? "LUPA is looping. Play along to come in."
             : "The Studio plays without VANE. Play along to come in."
           : "Play plays VANE's lanes alone. The Studio's Play plays everything.";
-  statusLine.textContent = `${where}  ${place ? `Lane ${state.lanes.indexOf(l) + 1} · step ${place.steps.toLocaleString()}` : ""}`;
+  statusLine.textContent = `${where}  ${place ? `${laneLabel(state, l)} · step ${place.steps.toLocaleString()}` : ""}`;
 }
 function paint(): void {
   for (const [v, b] of viewButtons) b.setAttribute("aria-current", v === view ? "page" : "false");
