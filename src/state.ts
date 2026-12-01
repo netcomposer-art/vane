@@ -91,6 +91,8 @@ export interface LaneState {
 
 export interface VaneState {
   v: 1;
+  /** Level is a fader position on a dB scale (Peter, 2026-12-01: "more linear"). Absent in older saves: amplitude. */
+  taper: "db";
   lanes: LaneState[];
   /** The selected lane's id (the MiniLab's knobs will follow it). */
   selected: number;
@@ -120,14 +122,14 @@ export function defaultLane(id: number, target: string | null = null): LaneState
     velocity: 0.72,
     accent: 0.3,
     shapes: [...LANE_SHAPES],
-    level: 0.8,
+    level: 0.9,
     mute: false,
     solo: false,
   };
 }
 
 export function defaultState(): VaneState {
-  return { v: 1, lanes: [defaultLane(1)], selected: 1, mod: DEFAULT_MOD };
+  return { v: 1, taper: "db", lanes: [defaultLane(1)], selected: 1, mod: DEFAULT_MOD };
 }
 
 const num = (v: unknown, lo: number, hi: number, d: number) =>
@@ -178,8 +180,10 @@ export function sanitizeState(raw: unknown): VaneState {
     lanes.push(lane);
   }
   if (!lanes.length) return defaultState();
+  // A save from before the dB Level: its Level was an amplitude; keep the same loudness.
+  if (r.taper !== "db") for (const l of lanes) l.level = faderFromGain(l.level);
   const selected = lanes.some((l) => l.id === r.selected) ? (r.selected as number) : lanes[0].id;
-  return { v: 1, lanes, selected, mod: sanitizeMod(r.mod) };
+  return { v: 1, taper: "db", lanes, selected, mod: sanitizeMod(r.mod) };
 }
 
 /** A copy of the state with one lane changed. */
@@ -199,9 +203,38 @@ export function addLane(state: VaneState): VaneState | null {
   return { ...state, lanes: [...state.lanes, lane], selected: id };
 }
 
-/** Remove a lane (never the last one). */
+/**
+ * Level as a fader: position 0–1 over LEVEL_RANGE_DB, so each step of travel is the same change in loudness (an
+ * amplitude slider bunches all the change into its bottom quarter). 0 is silent; 1 is 0 dB.
+ */
+export const LEVEL_RANGE_DB = 48;
+export function gainFromFader(p: number): number {
+  if (p <= 0) return 0;
+  return 10 ** ((LEVEL_RANGE_DB * (Math.min(1, p) - 1)) / 20);
+}
+export function faderFromGain(g: number): number {
+  if (g <= 0) return 0;
+  return Math.max(0, Math.min(1, 1 + (20 * Math.log10(g)) / LEVEL_RANGE_DB));
+}
+/** "−6.0 dB", "−∞". */
+export function levelText(p: number): string {
+  if (p <= 0) return "−∞";
+  const db = LEVEL_RANGE_DB * (Math.min(1, p) - 1);
+  return `${db < -0.05 ? "−" : ""}${Math.abs(db).toFixed(1)} dB`;
+}
+
+/** Clear a lane (Peter, 2026-12-01): its notes, Rate, Time, sliders and Shape stops back to a new lane's; it keeps its
+ * instrument, Level, Mute and Solo, and its place in time (a lane never restarts). */
+export function clearLane(state: VaneState, id: number): VaneState {
+  const l = state.lanes.find((x) => x.id === id);
+  if (!l) return state;
+  const fresh = defaultLane(id, l.target);
+  return patchLane(state, id, { ...fresh, level: l.level, mute: l.mute, solo: l.solo });
+}
+
+/** Delete a lane. The last one is cleared instead (VANE always has a lane). */
 export function removeLane(state: VaneState, id: number): VaneState {
-  if (state.lanes.length <= 1) return state;
+  if (state.lanes.length <= 1) return clearLane(state, id);
   const lanes = state.lanes.filter((l) => l.id !== id);
   return {
     ...state,

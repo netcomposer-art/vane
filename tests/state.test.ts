@@ -54,3 +54,35 @@ describe("VANE state", () => {
     expect([...audible(s)]).toEqual([3]);
   });
 });
+
+describe("Level and Clear (Peter, 2026-12-01)", () => {
+  it("Level is a dB fader: equal travel, equal change in loudness; old saves keep their loudness", async () => {
+    const { gainFromFader, faderFromGain, levelText, sanitizeState, LEVEL_RANGE_DB } = await import(
+      "../src/state"
+    );
+    expect(gainFromFader(1)).toBe(1);
+    expect(gainFromFader(0)).toBe(0);
+    expect(20 * Math.log10(gainFromFader(0.75))).toBeCloseTo(-LEVEL_RANGE_DB / 4);
+    expect(faderFromGain(gainFromFader(0.6))).toBeCloseTo(0.6);
+    expect(levelText(1)).toBe("0.0 dB");
+    expect(levelText(0)).toBe("−∞");
+    const old = sanitizeState({ v: 1, lanes: [{ id: 1, level: 0.5 }] });
+    expect(gainFromFader(old.lanes[0].level)).toBeCloseTo(0.5);
+    const now = sanitizeState({ v: 1, taper: "db", lanes: [{ id: 1, level: 0.5 }] });
+    expect(now.lanes[0].level).toBe(0.5);
+  });
+  it("Clear keeps the instrument, Level, Mute and Solo; deleting the last lane clears it", async () => {
+    const { clearLane, defaultState, patchLane, removeLane } = await import("../src/state");
+    const s = patchLane(defaultState(), 1, {
+      target: "nyx",
+      chord: "minor-7",
+      density: 0.2,
+      level: 0.4,
+      mute: true,
+    });
+    const c = clearLane(s, 1).lanes[0];
+    expect([c.target, c.chord, c.density, c.level, c.mute]).toEqual(["nyx", "major", 1, 0.4, true]);
+    expect(removeLane(s, 1).lanes).toHaveLength(1);
+    expect(removeLane(s, 1).lanes[0].chord).toBe("major");
+  });
+});
