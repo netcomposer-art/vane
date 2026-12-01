@@ -6,6 +6,7 @@
  * Trimmed from CALLIOPE's studio-host.ts (the same bridge, the parts VANE uses).
  */
 import type { NoteEvent, NotesOffReason, TargetRole } from "@netcomposer/nc-notes";
+import type { SituationWants } from "@netcomposer/nc-situation";
 import type { ClockLike } from "./clock-follow";
 
 /** How VANE plays one target. */
@@ -48,6 +49,11 @@ export interface StudioHost {
   notesSource?(name: string): StudioNotesSource;
   notesTargets?(): StudioNotesTarget[];
   onNotesTargets?(listener: () => void): () => void;
+  /** The situation bus (ARIA's signals): listen, saying what is wanted. Each message is foreign: check it. */
+  situationIn?(receiver: (message: unknown) => void, wants: SituationWants): () => void;
+  /** The situation sources now ("ARIA 1"). */
+  situationSources?(): { id: string; name: string }[];
+  onSituationSources?(listener: () => void): () => void;
 }
 
 interface StudioApi {

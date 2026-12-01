@@ -1,7 +1,3 @@
-/**
- * VANE's state: up to four lanes, each an nc-notes ArpLane plus where its notes come from and which instrument plays
- * it. Pure. Old saves always load (sanitizeState fills and clamps).
- */
 import {
   type ArpLaneSettings,
   type ArpOrder,
@@ -13,6 +9,11 @@ import {
   RATES,
   getChord,
 } from "@netcomposer/nc-notes";
+/**
+ * VANE's state: up to four lanes, each an nc-notes ArpLane plus where its notes come from and which instrument plays
+ * it. Pure. Old saves always load (sanitizeState fills and clamps).
+ */
+import { DEFAULT_MOD, type ModState, sanitizeMod } from "./mod";
 
 export const STORAGE_BASE = "netcomposer.vane.state.v1";
 export const MAX_LANES = 4;
@@ -93,19 +94,11 @@ export interface VaneState {
   lanes: LaneState[];
   /** The selected lane's id (the MiniLab's knobs will follow it). */
   selected: number;
+  /** Modulation: ARIA and Place move the sliders around where they are set (mod.ts). */
+  mod: ModState;
 }
 
-/** The seven sliders, left to right (and their K1–K7 knobs later). */
-export const SLIDERS = [
-  "shape",
-  "density",
-  "range",
-  "rotate",
-  "gate",
-  "velocity",
-  "accent",
-] as const;
-export type SliderKey = (typeof SLIDERS)[number];
+export { SLIDERS, type SliderKey } from "./sliders";
 
 export function defaultLane(id: number, target: string | null = null): LaneState {
   return {
@@ -134,7 +127,7 @@ export function defaultLane(id: number, target: string | null = null): LaneState
 }
 
 export function defaultState(): VaneState {
-  return { v: 1, lanes: [defaultLane(1)], selected: 1 };
+  return { v: 1, lanes: [defaultLane(1)], selected: 1, mod: DEFAULT_MOD };
 }
 
 const num = (v: unknown, lo: number, hi: number, d: number) =>
@@ -186,7 +179,7 @@ export function sanitizeState(raw: unknown): VaneState {
   }
   if (!lanes.length) return defaultState();
   const selected = lanes.some((l) => l.id === r.selected) ? (r.selected as number) : lanes[0].id;
-  return { v: 1, lanes, selected };
+  return { v: 1, lanes, selected, mod: sanitizeMod(r.mod) };
 }
 
 /** A copy of the state with one lane changed. */
@@ -271,4 +264,20 @@ export function poolName(l: LaneState): string {
   if (l.source === "scale")
     return `${NOTE_NAMES[l.root]} ${(SCALES.find((s) => s.id === l.scale) ?? SCALES[0]).name.toLowerCase()}`;
   return `${NOTE_NAMES[l.root]}${getChord(l.chord).symbol}`;
+}
+
+/** Shake's "Next Shape order": the Shape slider to its next stop (after the last, the first). */
+export function nextShape(l: LaneState): Partial<LaneState> {
+  const n = l.shapes.length;
+  if (n < 2) return {};
+  const at = Math.round(l.shape * (n - 1));
+  return { shape: ((at + 1) % n) / (n - 1) };
+}
+
+/** Shake's "Rotate a step": the lane starts one note later in its pool (round the end, to the start). */
+export function rotateStep(l: LaneState): Partial<LaneState> {
+  const n = lanePool(l).length * Math.round(1 + l.range * 3);
+  if (n < 2) return {};
+  const at = Math.round(l.rotate * n);
+  return { rotate: ((at + 1) % n) / n };
 }

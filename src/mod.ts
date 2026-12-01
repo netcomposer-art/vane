@@ -1,0 +1,155 @@
+/**
+ * VANE's Modulation (Peter, 2026-12-01, "mockup as drawn"): ARIA's signals and this browser's Place move the lanes'
+ * sliders around where the player set them, never past their ends.
+ *
+ *  - ARIA (the situation, influence without intention) may move all seven sliders.
+ *  - Place (Shelter Island Meridian, specs/meridian.md) colours how the lanes are played, never what they play: only
+ *    Gate, Velocity and Accent. The notes and rhythms stay the score. Shelter Island is the zero: every Place value is 0
+ *    there, so a lane plays exactly as set. The Place belongs to the browser, never to a song or a link.
+ *  - Phone Shake is an event: on the next bar, the next Shape order, a Rotate step, or one accented bar.
+ *
+ * Pure: the page feeds signals and the place in, and applies the result.
+ */
+import { type LatLon, SHELTER_ISLAND, field, placeSound } from "@netcomposer/meridian";
+import { SLIDERS, type SliderKey } from "./sliders";
+
+export const ARIA_SOURCES = ["energy", "tiltX", "tiltY", "heading"] as const;
+export const PLACE_SOURCES = ["distance", "bearing", "latitude", "character"] as const;
+export type AriaSource = (typeof ARIA_SOURCES)[number];
+export type PlaceSource = (typeof PLACE_SOURCES)[number];
+export type ModSource = AriaSource | PlaceSource;
+export const MOD_SOURCES: readonly ModSource[] = [...ARIA_SOURCES, ...PLACE_SOURCES];
+
+export const SOURCE_NAMES: Record<ModSource, string> = {
+  energy: "Energy",
+  tiltX: "Tilt across",
+  tiltY: "Tilt forward",
+  heading: "Heading",
+  distance: "Distance",
+  bearing: "Bearing",
+  latitude: "Latitude",
+  character: "Character",
+};
+
+/** What Place may move: how the lanes are played, not what (Peter, 2026-12-01). */
+export const PLACE_SLIDERS: readonly SliderKey[] = ["gate", "velocity", "accent"];
+export const isPlace = (s: ModSource): s is PlaceSource =>
+  (PLACE_SOURCES as readonly string[]).includes(s);
+export const opens = (s: ModSource, k: SliderKey) => !isPlace(s) || PLACE_SLIDERS.includes(k);
+
+export type ModEvent = "none" | "shape" | "rotate" | "accent";
+export const MOD_EVENTS: { value: ModEvent; label: string }[] = [
+  { value: "shape", label: "Next Shape order" },
+  { value: "rotate", label: "Rotate a step" },
+  { value: "accent", label: "One accented bar" },
+  { value: "none", label: "Nothing" },
+];
+export type ModResponse = "smooth" | "bar" | "instant";
+export const MOD_RESPONSES: { value: ModResponse; label: string }[] = [
+  { value: "smooth", label: "Smoothed" },
+  { value: "bar", label: "Held per bar" },
+  { value: "instant", label: "Instant" },
+];
+
+export interface ModState {
+  /** null: every lane; else that lane's id. */
+  lane: number | null;
+  /** Amounts −1…1 by source and slider (absent: 0). */
+  amounts: Partial<Record<ModSource, Partial<Record<SliderKey, number>>>>;
+  event: ModEvent;
+  response: ModResponse;
+}
+export const DEFAULT_MOD: ModState = {
+  lane: null,
+  amounts: {},
+  event: "shape",
+  response: "smooth",
+};
+
+export function sanitizeMod(raw: unknown): ModState {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const amounts: ModState["amounts"] = {};
+  const src = (r.amounts && typeof r.amounts === "object" ? r.amounts : {}) as Record<
+    string,
+    unknown
+  >;
+  for (const s of MOD_SOURCES) {
+    const row = (src[s] && typeof src[s] === "object" ? src[s] : {}) as Record<string, unknown>;
+    for (const k of SLIDERS) {
+      const v = row[k];
+      if (typeof v === "number" && Number.isFinite(v) && v !== 0 && opens(s, k)) {
+        amounts[s] = { ...(amounts[s] ?? {}), [k]: Math.max(-1, Math.min(1, v)) };
+      }
+    }
+  }
+  return {
+    lane: typeof r.lane === "number" && Number.isInteger(r.lane) ? r.lane : null,
+    amounts,
+    event: MOD_EVENTS.some((e) => e.value === r.event) ? (r.event as ModEvent) : DEFAULT_MOD.event,
+    response: MOD_RESPONSES.some((e) => e.value === r.response)
+      ? (r.response as ModResponse)
+      : DEFAULT_MOD.response,
+  };
+}
+
+export function setAmount(m: ModState, s: ModSource, k: SliderKey, v: number): ModState {
+  if (!opens(s, k)) return m;
+  const row = { ...(m.amounts[s] ?? {}) };
+  if (Math.abs(v) < 0.02) delete row[k];
+  else row[k] = Math.max(-1, Math.min(1, v));
+  return { ...m, amounts: { ...m.amounts, [s]: row } };
+}
+
+/** Each source now, −1…1 around "as set" (0: no move). Null: not there (ARIA absent, Place off). */
+export type SourceValues = Partial<Record<ModSource, number | null>>;
+
+/** ARIA's signal as −1…1: tilt as it is; Energy and Heading 0…1 centred on 0.5 (as CALLIOPE's Inputs). */
+export function ariaValue(s: AriaSource, v: number | null): number | null {
+  if (v === null || !Number.isFinite(v)) return null;
+  const b = s === "tiltX" || s === "tiltY" ? v : v * 2 - 1;
+  return Math.max(-1, Math.min(1, b));
+}
+
+/**
+ * The Place as four numbers, each 0 at Shelter Island (its stillness) and growing with the distance from it:
+ * Distance (0…1), Bearing (east +, west −), Latitude (toward the poles +, the equator −, against Shelter Island's)
+ * and Character (the Meridian's local field). `amount` is the Place amount (0…1).
+ */
+export function placeValues(p: LatLon, amount = 1): Record<PlaceSource, number> {
+  const s = placeSound(p, amount);
+  const u = s.u;
+  const lat = Math.max(-1, Math.min(1, (Math.abs(p.lat) - Math.abs(SHELTER_ISLAND.lat)) / 48.93));
+  return {
+    distance: u,
+    bearing: u * Math.sin((s.bearing * Math.PI) / 180),
+    latitude: u * lat,
+    character: u * field(p, 1),
+  };
+}
+
+/** How far each slider moves now (−0.5…0.5 of its travel at most): Σ amount × source. */
+export function offsets(m: ModState, values: SourceValues): Partial<Record<SliderKey, number>> {
+  const out: Partial<Record<SliderKey, number>> = {};
+  for (const s of MOD_SOURCES) {
+    const v = values[s];
+    const row = m.amounts[s];
+    if (v === null || v === undefined || !row) continue;
+    for (const k of SLIDERS) {
+      const a = row[k];
+      if (!a || !opens(s, k)) continue;
+      out[k] = (out[k] ?? 0) + a * v * 0.5;
+    }
+  }
+  for (const k of SLIDERS)
+    if (out[k] !== undefined) out[k] = Math.max(-0.5, Math.min(0.5, out[k]!));
+  return out;
+}
+
+/** A slider at `base` moved by `offset`, never past its ends. */
+export const moved = (base: number, offset = 0) => Math.max(0, Math.min(1, base + offset));
+
+/** Smooth toward `target` (Smoothed: a time constant of half a second). */
+export function smooth(current: number, target: number, dtSec: number, tau = 0.5): number {
+  const k = 1 - Math.exp(-Math.max(0, dtSec) / tau);
+  return current + (target - current) * k;
+}
