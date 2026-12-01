@@ -1,0 +1,178 @@
+/**
+ * VANE's driver: runs one nc-notes ArpLane per lane on the Studio clock and sends each lane's notes to its own
+ * instrument over the notes bus, a little ahead of time (AHEAD_S), never "play now".
+ *
+ * The lanes never restart (Peter, 2026-12-01). A setting changes the lane in place and lands on the first step not
+ * yet sent. AHEAD_S is short (a quarter second: ASTRID's 150 ms lookahead plus margin) so a slider is heard quickly
+ * without resending. Stop keeps every lane's place; Play from an earlier bar moves the grid there (ArpLane.seek).
+ *
+ * Pure: no DOM, no timers. The page calls pump() from a ticker and setLanes() on every change.
+ */
+import {
+  ArpLane,
+  type ArpLaneSettings,
+  type NoteEvent,
+  type NotesOffReason,
+  seededRandom,
+} from "@netcomposer/nc-notes";
+
+/** How far ahead of now the driver sends (s). */
+export const AHEAD_S = 0.25;
+/** Its tick (ms). */
+export const TICK_MS = 20;
+
+export interface TransportLike {
+  readonly running: boolean;
+  readonly startTime: number | null;
+  beatAt(time: number): number;
+  timeAt(beat: number): number;
+}
+
+/** Where the notes go (the Studio's notes bus source). */
+export interface NotesSink {
+  send(events: readonly NoteEvent[], target: string): void;
+  off(reason?: NotesOffReason, atBeat?: number): void;
+  restart(): void;
+}
+
+/** One lane as the driver needs it. */
+export interface LaneSpec {
+  id: number;
+  target: string | null;
+  /** Heard (not muted, not soloed away). */
+  on: boolean;
+  /** 0–1, multiplies each note's velocity. */
+  level: number;
+  settings: Partial<ArpLaneSettings>;
+}
+
+export interface DriverOptions {
+  transport: () => TransportLike;
+  sink: NotesSink;
+  /** Shared time now (s), the clock's timebase. */
+  now: () => number;
+  aheadSec?: number;
+  /** A lane's random seed (default: its id, so a lane repeats as it did). */
+  seed?: (id: number) => number;
+}
+
+interface Live {
+  lane: ArpLane;
+  spec: LaneSpec;
+}
+
+/** A sent note, for the page's lane views (what sounds when). */
+export interface Sent {
+  lane: number;
+  beat: number;
+  length: number;
+  note: number;
+  downbeat: boolean;
+}
+
+export class Driver {
+  private lanes = new Map<number, Live>();
+  private playingNow = false;
+  /** Sent up to (not including) this beat. */
+  private to = 0;
+  private hit = 0;
+  private readonly ahead: number;
+  /** Notes sent lately (the page reads and trims it). */
+  sent: Sent[] = [];
+  readonly stats = { sent: 0, runs: 0 };
+
+  constructor(private readonly o: DriverOptions) {
+    this.ahead = o.aheadSec ?? AHEAD_S;
+  }
+
+  get playing(): boolean {
+    return this.playingNow;
+  }
+  get sentTo(): number {
+    return this.to;
+  }
+  /** A lane's place (steps taken, notes played), for the page. */
+  place(id: number): { steps: number; played: number } | null {
+    return this.lanes.get(id)?.lane.place ?? null;
+  }
+
+  /** The lanes now. A lane kept by id keeps its ArpLane (its place); a new id makes one; a missing id is dropped. */
+  setLanes(specs: readonly LaneSpec[]): void {
+    const keep = new Set(specs.map((s) => s.id));
+    for (const id of [...this.lanes.keys()]) if (!keep.has(id)) this.lanes.delete(id);
+    for (const spec of specs) {
+      const live = this.lanes.get(spec.id);
+      if (live) {
+        live.lane.set(spec.settings);
+        live.spec = spec;
+      } else {
+        const lane = new ArpLane({
+          random: seededRandom(this.o.seed?.(spec.id) ?? spec.id * 7919),
+          settings: spec.settings,
+        });
+        if (this.playingNow) lane.seek(this.to);
+        this.lanes.set(spec.id, { lane, spec });
+      }
+    }
+  }
+
+  /** The clock started at `beat` (join: it was already running). Every lane goes on from its place. */
+  start(beat: number, join: boolean): void {
+    this.playingNow = true;
+    this.to = beat;
+    this.stats.runs++;
+    if (!join) this.o.sink.restart();
+    for (const { lane } of this.lanes.values()) lane.seek(beat);
+    this.pump();
+  }
+
+  stop(): void {
+    if (!this.playingNow) return;
+    this.playingNow = false;
+    this.o.sink.off("stop");
+  }
+
+  /** Send every lane's steps up to AHEAD_S from now. */
+  pump(): void {
+    if (!this.playingNow) return;
+    const t = this.o.transport();
+    if (!t.running) return;
+    const until = t.beatAt(this.o.now() + this.ahead);
+    if (!(until > this.to)) return;
+    for (const { lane, spec } of this.lanes.values()) {
+      const steps = lane.steps(this.to, until);
+      if (!spec.on || !spec.target) continue;
+      const events: NoteEvent[] = [];
+      for (const s of steps) {
+        if (s.midi === null) continue;
+        const span = lane.stepBeats;
+        const gate = Math.max(0.1, Math.min(1, s.lengthBeats / span));
+        events.push({
+          note: s.midi,
+          velocity: Math.max(0, Math.min(1, s.velocity * spec.level)),
+          startBeat: s.beat,
+          lengthBeats: s.lengthBeats,
+          role: "arp",
+          offsetSec: 0,
+          spanBeats: span,
+          gate,
+          hit: ++this.hit,
+          root: s.midi,
+        });
+        this.sent.push({
+          lane: spec.id,
+          beat: s.beat,
+          length: s.lengthBeats,
+          note: s.midi,
+          downbeat: s.downbeat,
+        });
+      }
+      if (events.length) {
+        this.stats.sent += events.length;
+        this.o.sink.send(events, spec.target);
+      }
+    }
+    this.to = until;
+    if (this.sent.length > 2000) this.sent.splice(0, this.sent.length - 2000);
+  }
+}

@@ -1,0 +1,4 @@
+VANE
+========
+
+No third-party code beyond the vendored NetComposer libraries in vendor/ (each with its own LICENSE and NOTICE).

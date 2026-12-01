@@ -1,0 +1,252 @@
+/* VANE: nc-ui tokens only (ui-guard). Swiss: one grid, hairlines, quiet type. ASTRID's greys; Indigo
+   (instrument-vane) only on the name, the lanes' bar lines and Level (spec, Look). */
+:root {
+  --vane-indigo: var(--nc-ui-instrument-vane);
+  --vane-row-pad: var(--nc-ui-space-20);
+  --vane-grid: minmax(calc(var(--nc-ui-space-64) * 2), 1.1fr)
+    minmax(calc(var(--nc-ui-space-64) * 3), 1.6fr) minmax(var(--nc-ui-space-64), 0.55fr)
+    minmax(var(--nc-ui-space-48), 0.45fr) minmax(0, 5fr)
+    minmax(calc(var(--nc-ui-space-64) * 2), 1.1fr);
+}
+
+.vane-brand {
+  color: var(--vane-indigo);
+}
+.vane-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nc-ui-space-24);
+}
+.vane-status,
+.vane-sub,
+.vane-foot {
+  color: var(--nc-ui-text-sub);
+  font-size: var(--nc-ui-font-size-xs);
+}
+.vane-status {
+  margin: 0;
+  font-family: var(--nc-ui-font-readout);
+  white-space: pre;
+}
+.vane-foot {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--nc-ui-space-24) 0;
+}
+
+/* ---------------------------------------------------------------- the weave */
+.vane-weave {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nc-ui-space-6);
+}
+.vane-weave-row {
+  display: grid;
+  grid-template-columns: calc(var(--nc-ui-space-64) * 1.5) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--nc-ui-space-16);
+}
+.vane-weave-name {
+  font-size: var(--nc-ui-font-size-xs);
+  color: var(--nc-ui-text);
+  letter-spacing: var(--nc-ui-label-tracking);
+}
+.vane-meter {
+  color: var(--vane-indigo);
+  font-family: var(--nc-ui-font-readout);
+}
+.vane-strip {
+  width: 100%;
+  height: var(--nc-ui-space-24);
+  display: block;
+}
+
+/* ---------------------------------------------------------------- lanes */
+.vane-lanes {
+  display: flex;
+  flex-direction: column;
+  border-top: var(--nc-ui-hairline) solid var(--nc-ui-text);
+}
+.vane-head,
+.vane-row {
+  display: grid;
+  grid-template-columns: var(--vane-grid);
+  column-gap: var(--nc-ui-space-24);
+  align-items: center;
+  padding-inline: var(--nc-ui-space-16);
+}
+.vane-head {
+  padding-block: var(--nc-ui-space-8);
+  background: var(--nc-ui-module-bg-stack-4);
+  border-bottom: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+  font-size: var(--nc-ui-font-size-2xs);
+  letter-spacing: var(--nc-ui-label-tracking);
+  text-transform: uppercase;
+  color: var(--nc-ui-text);
+}
+.vane-head-sliders {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  column-gap: var(--nc-ui-space-24);
+}
+.vane-row {
+  padding-block: var(--vane-row-pad);
+  border-bottom: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+  box-shadow: inset var(--nc-ui-border-thick) 0 0 transparent;
+}
+.vane-row:nth-child(odd) {
+  background: var(--nc-ui-module-bg-stack-1);
+}
+.vane-row[data-selected] {
+  box-shadow: inset var(--nc-ui-border-thick) 0 0 var(--nc-ui-text);
+}
+.vane-row[data-muted] .vane-sliders {
+  opacity: var(--nc-ui-opacity-40);
+}
+.vane-cell {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--nc-ui-space-6);
+}
+.vane-pair {
+  display: flex;
+  align-items: center;
+  gap: var(--nc-ui-space-8);
+}
+.vane-pair .nc-select {
+  min-width: 0;
+}
+.vane-name {
+  all: unset;
+  cursor: pointer;
+  font-weight: var(--nc-ui-control-weight);
+  font-size: var(--nc-ui-font-size-sm);
+  color: var(--nc-ui-text);
+}
+.vane-name:focus-visible {
+  outline: var(--nc-ui-focus-width) solid var(--nc-ui-focus-ring);
+  outline-offset: var(--nc-ui-control-gap);
+}
+
+/* the seven sliders: one row, generous gaps, each a step darker left to right */
+.vane-sliders {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  column-gap: var(--nc-ui-space-24);
+}
+.vane-slider {
+  position: relative;
+}
+/* In a lane row the column head names each slider: the slider, then its value under it, left-aligned. */
+.vane-slider.nc-field[data-nc-slider] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "range range" "value knob";
+  row-gap: var(--nc-ui-space-2);
+  padding-bottom: 0;
+}
+.vane-slider .nc-label {
+  position: absolute;
+  width: var(--nc-ui-hairline);
+  height: var(--nc-ui-hairline);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.vane-slider.nc-field[data-nc-slider] .nc-readout {
+  justify-self: stretch;
+  margin: 0;
+  max-width: none;
+  text-align: left;
+  font-size: var(--nc-ui-font-size-2xs);
+  color: var(--nc-ui-text-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.vane-slider .nc-range::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to right,
+    var(--vane-ramp, var(--nc-ui-text)) var(--vane-p, 0%),
+    var(--nc-ui-slider-track) var(--vane-p, 0%)
+  );
+}
+.vane-slider .nc-range::-moz-range-progress {
+  background: var(--vane-ramp, var(--nc-ui-text));
+}
+.vane-slider .nc-range::-webkit-slider-thumb {
+  background: var(--vane-ramp, var(--nc-ui-slider-thumb));
+}
+.vane-slider .nc-range::-moz-range-thumb {
+  background: var(--vane-ramp, var(--nc-ui-slider-thumb));
+}
+.vane-level {
+  --vane-ramp: var(--vane-indigo);
+}
+.vane-knob {
+  grid-area: knob;
+  align-self: baseline;
+  font-family: var(--nc-ui-font-readout);
+  font-size: var(--nc-ui-font-size-3xs);
+  color: var(--nc-ui-text-sub);
+}
+
+.vane-ms,
+.vane-remove {
+  min-width: var(--nc-ui-space-24);
+  height: var(--nc-ui-space-24);
+  border: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+  border-radius: var(--nc-ui-radius-xs);
+  background: transparent;
+  color: var(--nc-ui-text-sub);
+  font-size: var(--nc-ui-font-size-2xs);
+  cursor: pointer;
+}
+.vane-ms[aria-pressed="true"] {
+  background: var(--nc-ui-text);
+  border-color: var(--nc-ui-text);
+  color: var(--nc-ui-surface-page);
+}
+.vane-remove {
+  border-color: transparent;
+}
+.vane-remove:disabled {
+  visibility: hidden;
+}
+
+/* ---------------------------------------------------------------- the selected lane */
+.vane-detail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--nc-ui-space-12);
+  font-size: var(--nc-ui-font-size-xs);
+}
+.vane-detail-title {
+  color: var(--nc-ui-text);
+  letter-spacing: var(--nc-ui-label-tracking);
+}
+.vane-detail .nc-select {
+  flex: 0 0 auto;
+  width: calc(var(--nc-ui-space-64) * 2.5);
+}
+.vane-arrow {
+  color: var(--nc-ui-text-sub);
+}
+
+/* phones: a lane stacks, the sliders keep their row */
+@media (max-width: 768px) {
+  /* ui-guard: allow the kit's phone breakpoint */
+  .vane-head {
+    display: none;
+  }
+  .vane-row {
+    grid-template-columns: 1fr 1fr;
+    row-gap: var(--nc-ui-space-12);
+  }
+  .vane-sliders,
+  .vane-mix {
+    grid-column: 1 / -1;
+  }
+}
