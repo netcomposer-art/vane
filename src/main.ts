@@ -458,10 +458,9 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
   const holdButton = h(
     "button",
     {
-      class: "nc-btn vane-hold",
+      class: "vane-text-btn vane-hold",
       type: "button",
       "aria-pressed": String(l.hold),
-      "data-on": String(l.hold),
       title: "Hold: the last keys keep playing after you let go",
     },
     "Hold",

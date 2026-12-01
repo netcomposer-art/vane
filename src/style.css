@@ -282,10 +282,12 @@
   gap: var(--nc-ui-space-12);
   min-width: 0;
 }
-.vane-hold.nc-btn {
-  width: auto;
+.vane-hold {
   flex: none;
-  padding-inline: var(--nc-ui-space-12);
+}
+.vane-hold[aria-pressed="true"] {
+  color: var(--nc-ui-text);
+  border-bottom-color: var(--nc-ui-text);
 }
 .vane-held {
   min-width: 0;
