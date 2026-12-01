@@ -61,8 +61,11 @@ import {
   type VaneState,
   addLane,
   audible,
+  clearLane,
   defaultState,
+  gainFromFader,
   laneSettings,
+  levelText,
   nextShape,
   patchLane,
   poolName,
@@ -200,7 +203,7 @@ function syncDriver(): void {
       id: l.id,
       target: l.target,
       on: heard.has(l.id),
-      level: l.level,
+      level: gainFromFader(l.level),
       settings: laneSettings(playing),
     };
   });
@@ -460,7 +463,7 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
     max: 1,
     step: 0.001,
     value: l.level,
-    format: pct,
+    format: levelText,
     onInput: (v) => {
       paintFill(level.el, v);
       setLane(l.id, { level: v }, false);
@@ -491,8 +494,8 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
     },
     "×",
   );
-  remove.disabled = state.lanes.length <= 1;
-  remove.addEventListener("click", () => apply(removeLane(state, l.id)));
+  remove.setAttribute("title", "Delete lane");
+  remove.addEventListener("click", () => deleteLane(l.id));
 
   return h(
     "div",
@@ -534,6 +537,32 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
       ),
     ),
   );
+}
+
+/** Clear and Delete keep one step of Undo (shown in the selected lane's strip for a few seconds). */
+let undo: { label: string; state: VaneState; timer: number } | null = null;
+function withUndo(label: string, next: VaneState): void {
+  if (undo) window.clearTimeout(undo.timer);
+  undo = {
+    label,
+    state,
+    timer: window.setTimeout(() => {
+      undo = null;
+      if (view === "lanes") paintDetail();
+    }, 8000),
+  };
+  apply(next);
+}
+function deleteLane(id: number): void {
+  const n = state.lanes.findIndex((l) => l.id === id) + 1;
+  withUndo(
+    state.lanes.length > 1 ? `Lane ${n} deleted` : `Lane ${n} cleared`,
+    removeLane(state, id),
+  );
+}
+function clearSelected(): void {
+  const n = state.lanes.findIndex((l) => l.id === state.selected) + 1;
+  withUndo(`Lane ${n} cleared`, clearLane(state, state.selected));
 }
 
 function paintTable(): void {
@@ -583,7 +612,27 @@ function paintDetail(): void {
       i ? [h("span", { class: "vane-arrow", "aria-hidden": "true" }, "→"), p] : [p],
     ),
     h("span", { class: "vane-sub" }, poolName(l)),
+    h("span", { class: "vane-detail-gap" }),
+    ...(undo
+      ? [
+          h("span", { class: "vane-sub" }, undo.label),
+          textButton("Undo", "undo", () => {
+            if (!undo) return;
+            const back = undo.state;
+            window.clearTimeout(undo.timer);
+            undo = null;
+            apply(back);
+          }),
+        ]
+      : []),
+    textButton("Clear lane", "clear", clearSelected),
+    textButton("Delete lane", "delete", () => deleteLane(l.id)),
   );
+}
+function textButton(label: string, id: string, onClick: () => void): HTMLButtonElement {
+  const b = h("button", { class: "vane-text-btn", type: "button", "data-vane": id }, label);
+  b.addEventListener("click", onClick);
+  return b;
 }
 
 // ------------------------------------------------------------------------------------------------- the weave
