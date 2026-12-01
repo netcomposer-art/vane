@@ -20,8 +20,11 @@ export const MAX_LANES = 4;
 export const OCTAVE_MIN = 1;
 export const OCTAVE_MAX = 6;
 
-/** Where a lane's notes come from. CALLIOPE's chord and held keys come later (spec, Layout). */
-export type LaneSource = "chord" | "scale";
+/**
+ * Where a lane's notes come from: a chord, a scale, or the keys played on an instrument (Peter, 2026-12-01: "accept
+ * notes that I play on ASTRID as the input for a lane"). CALLIOPE's chord comes later (spec, Layout).
+ */
+export type LaneSource = "chord" | "scale" | "keys";
 
 /** Scales for the Scale source (intervals from the root). */
 export const SCALES: readonly { id: string; name: string; steps: readonly number[] }[] = [
@@ -73,6 +76,10 @@ export interface LaneState {
   /** nc-notes chord id ("minor-7"). */
   chord: string;
   scale: string;
+  /** Keys: the instance whose keys the lane plays ("astrid-synth"), or null (none chosen). */
+  keysFrom: string | null;
+  /** Keys: Hold keeps the last keys played after they are let go, until new ones are pressed. */
+  hold: boolean;
   interval: number;
   barBeats: number;
   beatUnit: number;
@@ -114,6 +121,8 @@ export function defaultLane(id: number, target: string | null = null): LaneState
     octave: 4,
     chord: "major",
     scale: "major",
+    keysFrom: null,
+    hold: true,
     interval: 8,
     barBeats: 4,
     beatUnit: 4,
@@ -151,11 +160,13 @@ function sanitizeLane(raw: unknown, fallbackId: number): LaneState {
     id: int(r.id, 1, 9999, fallbackId),
     name: typeof r.name === "string" ? cleanName(r.name) : "",
     target: typeof r.target === "string" && r.target ? r.target.slice(0, 64) : null,
-    source: r.source === "scale" ? "scale" : "chord",
+    source: r.source === "scale" || r.source === "keys" ? r.source : "chord",
     root: int(r.root, 0, 11, d.root),
     octave: int(r.octave, OCTAVE_MIN, OCTAVE_MAX, d.octave),
     chord: CHORD_LIBRARY.some((c) => c.id === r.chord) ? (r.chord as string) : d.chord,
     scale: SCALES.some((s) => s.id === r.scale) ? (r.scale as string) : d.scale,
+    keysFrom: typeof r.keysFrom === "string" && r.keysFrom ? r.keysFrom.slice(0, 64) : null,
+    hold: r.hold !== false,
     interval,
     barBeats: int(r.barBeats, 1, LANE_MAX_BAR_BEATS, d.barBeats),
     beatUnit: LANE_BEAT_UNITS.includes(r.beatUnit as number) ? (r.beatUnit as number) : d.beatUnit,
@@ -261,8 +272,12 @@ export function removeLane(state: VaneState, id: number): VaneState {
   };
 }
 
-/** The MIDI notes a lane plays from. */
-export function lanePool(l: LaneState): number[] {
+/** The MIDI notes a lane plays from (Keys: the keys given, as played). */
+export function lanePool(l: LaneState, keys: readonly number[] = []): number[] {
+  if (l.source === "keys")
+    return [...new Set(keys.filter((m) => Number.isInteger(m) && m >= 0 && m <= 127))].sort(
+      (a, b) => a - b,
+    );
   const base = 12 * (l.octave + 1) + l.root;
   const steps =
     l.source === "scale"
@@ -272,9 +287,9 @@ export function lanePool(l: LaneState): number[] {
 }
 
 /** What the lane's ArpLane reads (the sliders mapped to its ranges). */
-export function laneSettings(l: LaneState): Partial<ArpLaneSettings> {
+export function laneSettings(l: LaneState, keys: readonly number[] = []): Partial<ArpLaneSettings> {
   return {
-    notes: lanePool(l),
+    notes: lanePool(l, keys),
     interval: l.interval,
     shape: l.shape,
     shapes: l.shapes,
@@ -311,7 +326,12 @@ export const NOTE_NAMES = [
 ] as const;
 
 /** "Em7", "C major", for readouts. */
+/** "C4", "F♯2": a MIDI note by name. */
+export const noteName = (m: number) =>
+  `${NOTE_NAMES[((m % 12) + 12) % 12]}${Math.floor(m / 12) - 1}`;
+
 export function poolName(l: LaneState): string {
+  if (l.source === "keys") return "Keys";
   if (l.source === "scale")
     return `${NOTE_NAMES[l.root]} ${(SCALES.find((s) => s.id === l.scale) ?? SCALES[0]).name.toLowerCase()}`;
   return `${NOTE_NAMES[l.root]}${getChord(l.chord).symbol}`;

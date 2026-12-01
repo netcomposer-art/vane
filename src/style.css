@@ -272,6 +272,34 @@
   flex: 0 0 auto;
   width: calc(var(--nc-ui-space-64) * 2.5);
 }
+/* Keys in: the instrument, then Hold and what is held */
+.vane-keys .nc-select {
+  flex: 1 1 0;
+}
+.vane-keys-held {
+  display: flex;
+  align-items: center;
+  gap: var(--nc-ui-space-12);
+  min-width: 0;
+}
+.vane-hold.nc-btn {
+  width: auto;
+  flex: none;
+  padding-inline: var(--nc-ui-space-12);
+}
+.vane-held {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--nc-ui-font-readout);
+  font-size: var(--nc-ui-font-size-2xs);
+  color: var(--nc-ui-text);
+}
+.vane-held[data-empty="true"] {
+  font-family: inherit;
+  color: var(--nc-ui-text-sub);
+}
 .vane-detail-gap {
   flex: 1;
 }
