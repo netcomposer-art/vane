@@ -1,0 +1,32 @@
+{
+  "name": "vane",
+  "private": true,
+  "license": "MIT",
+  "version": "0.1.0",
+  "description": "VANE: the NetComposer Studio's arp module. Lanes that never restart, woven on the Studio clock and played into any instrument.",
+  "type": "module",
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:site": "node scripts/build-site.mjs",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check . && node vendor/nc-ui/scripts/guard-app.mjs src --baseline ui-guard.json",
+    "format": "biome check --write ."
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["@biomejs/biome", "esbuild"]
+  },
+  "devDependencies": {
+    "@biomejs/biome": "1.9.4",
+    "@types/node": "22.19.1",
+    "typescript": "5.9.3",
+    "vite": "6.3.5",
+    "vitest": "3.2.4"
+  }
+}

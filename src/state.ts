@@ -1,0 +1,274 @@
+/**
+ * VANE's state: up to four lanes, each an nc-notes ArpLane plus where its notes come from and which instrument plays
+ * it. Pure. Old saves always load (sanitizeState fills and clamps).
+ */
+import {
+  type ArpLaneSettings,
+  type ArpOrder,
+  CHORD_LIBRARY,
+  LANE_BEAT_UNITS,
+  LANE_MAX_BAR_BEATS,
+  LANE_SHAPES,
+  LANE_SHAPE_ORDERS,
+  RATES,
+  getChord,
+} from "@netcomposer/nc-notes";
+
+export const STORAGE_BASE = "netcomposer.vane.state.v1";
+export const MAX_LANES = 4;
+export const OCTAVE_MIN = 1;
+export const OCTAVE_MAX = 6;
+
+/** Where a lane's notes come from. CALLIOPE's chord and held keys come later (spec, Layout). */
+export type LaneSource = "chord" | "scale";
+
+/** Scales for the Scale source (intervals from the root). */
+export const SCALES: readonly { id: string; name: string; steps: readonly number[] }[] = [
+  { id: "major", name: "Major", steps: [0, 2, 4, 5, 7, 9, 11] },
+  { id: "minor", name: "Minor", steps: [0, 2, 3, 5, 7, 8, 10] },
+  { id: "dorian", name: "Dorian", steps: [0, 2, 3, 5, 7, 9, 10] },
+  { id: "lydian", name: "Lydian", steps: [0, 2, 4, 6, 7, 9, 11] },
+  { id: "pentatonic", name: "Pentatonic", steps: [0, 2, 4, 7, 9] },
+  { id: "minor-pentatonic", name: "Minor pentatonic", steps: [0, 3, 5, 7, 10] },
+];
+
+/** Time signatures offered in the Time dropdown: beats over unit. */
+export const TIMES: readonly [number, number][] = [
+  [2, 4],
+  [3, 4],
+  [4, 4],
+  [5, 4],
+  [6, 4],
+  [7, 4],
+  [3, 8],
+  [5, 8],
+  [6, 8],
+  [7, 8],
+  [9, 8],
+  [11, 8],
+  [12, 8],
+  [13, 8],
+  [5, 16],
+  [7, 16],
+  [9, 16],
+  [11, 16],
+  [13, 16],
+  [15, 16],
+];
+/** Rates offered in the Rate dropdown (nc-notes RATES, 1/2 to 1/32 triplet). */
+export const LANE_RATES = RATES.filter((r) => r.value >= 2);
+
+export interface LaneState {
+  /** Stable per lane (1, 2, …): never reused while the lane lives. */
+  id: number;
+  /** The instance this lane plays ("astrid-synth#1"), or null. */
+  target: string | null;
+  source: LaneSource;
+  /** Root 0–11 (C = 0) and octave (C4 = MIDI 60 is octave 4). */
+  root: number;
+  octave: number;
+  /** nc-notes chord id ("minor-7"). */
+  chord: string;
+  scale: string;
+  interval: number;
+  barBeats: number;
+  beatUnit: number;
+  /** All 0–1 (Gate maps to 10–100 %). */
+  shape: number;
+  density: number;
+  /** 0–1 maps to 1–4 octaves. */
+  range: number;
+  rotate: number;
+  gate: number;
+  velocity: number;
+  accent: number;
+  shapes: ArpOrder[];
+  level: number;
+  mute: boolean;
+  solo: boolean;
+}
+
+export interface VaneState {
+  v: 1;
+  lanes: LaneState[];
+  /** The selected lane's id (the MiniLab's knobs will follow it). */
+  selected: number;
+}
+
+/** The seven sliders, left to right (and their K1–K7 knobs later). */
+export const SLIDERS = [
+  "shape",
+  "density",
+  "range",
+  "rotate",
+  "gate",
+  "velocity",
+  "accent",
+] as const;
+export type SliderKey = (typeof SLIDERS)[number];
+
+export function defaultLane(id: number, target: string | null = null): LaneState {
+  return {
+    id,
+    target,
+    source: "chord",
+    root: 0,
+    octave: 4,
+    chord: "major",
+    scale: "major",
+    interval: 8,
+    barBeats: 4,
+    beatUnit: 4,
+    shape: 0,
+    density: 1,
+    range: 0,
+    rotate: 0,
+    gate: 0.65,
+    velocity: 0.72,
+    accent: 0.3,
+    shapes: [...LANE_SHAPES],
+    level: 0.8,
+    mute: false,
+    solo: false,
+  };
+}
+
+export function defaultState(): VaneState {
+  return { v: 1, lanes: [defaultLane(1)], selected: 1 };
+}
+
+const num = (v: unknown, lo: number, hi: number, d: number) =>
+  typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d;
+const int = (v: unknown, lo: number, hi: number, d: number) => Math.round(num(v, lo, hi, d));
+
+function sanitizeLane(raw: unknown, fallbackId: number): LaneState {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const d = defaultLane(fallbackId);
+  const interval =
+    LANE_RATES.find((x) => Math.abs(x.value - Number(r.interval)) < 1e-6)?.value ?? d.interval;
+  const shapes = Array.isArray(r.shapes)
+    ? r.shapes.filter((o): o is ArpOrder => LANE_SHAPE_ORDERS.includes(o as ArpOrder)).slice(0, 4)
+    : [];
+  return {
+    id: int(r.id, 1, 9999, fallbackId),
+    target: typeof r.target === "string" && r.target ? r.target.slice(0, 64) : null,
+    source: r.source === "scale" ? "scale" : "chord",
+    root: int(r.root, 0, 11, d.root),
+    octave: int(r.octave, OCTAVE_MIN, OCTAVE_MAX, d.octave),
+    chord: CHORD_LIBRARY.some((c) => c.id === r.chord) ? (r.chord as string) : d.chord,
+    scale: SCALES.some((s) => s.id === r.scale) ? (r.scale as string) : d.scale,
+    interval,
+    barBeats: int(r.barBeats, 1, LANE_MAX_BAR_BEATS, d.barBeats),
+    beatUnit: LANE_BEAT_UNITS.includes(r.beatUnit as number) ? (r.beatUnit as number) : d.beatUnit,
+    shape: num(r.shape, 0, 1, d.shape),
+    density: num(r.density, 0, 1, d.density),
+    range: num(r.range, 0, 1, d.range),
+    rotate: num(r.rotate, 0, 1, d.rotate),
+    gate: num(r.gate, 0, 1, d.gate),
+    velocity: num(r.velocity, 0, 1, d.velocity),
+    accent: num(r.accent, 0, 1, d.accent),
+    shapes: shapes.length >= 2 ? shapes : [...LANE_SHAPES],
+    level: num(r.level, 0, 1, d.level),
+    mute: r.mute === true,
+    solo: r.solo === true,
+  };
+}
+
+/** Any input in, a usable state out (old saves load; unknown fields dropped). */
+export function sanitizeState(raw: unknown): VaneState {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const list = Array.isArray(r.lanes) ? r.lanes.slice(0, MAX_LANES) : [];
+  const lanes: LaneState[] = [];
+  for (const [i, l] of list.entries()) {
+    const lane = sanitizeLane(l, i + 1);
+    while (lanes.some((x) => x.id === lane.id)) lane.id += 1;
+    lanes.push(lane);
+  }
+  if (!lanes.length) return defaultState();
+  const selected = lanes.some((l) => l.id === r.selected) ? (r.selected as number) : lanes[0].id;
+  return { v: 1, lanes, selected };
+}
+
+/** A copy of the state with one lane changed. */
+export function patchLane(state: VaneState, id: number, patch: Partial<LaneState>): VaneState {
+  return { ...state, lanes: state.lanes.map((l) => (l.id === id ? { ...l, ...patch, id } : l)) };
+}
+
+/** Add a lane: a copy of the selected one (so it starts from something that plays). Null at four lanes. */
+export function addLane(state: VaneState): VaneState | null {
+  if (state.lanes.length >= MAX_LANES) return null;
+  const from =
+    state.lanes.find((l) => l.id === state.selected) ?? state.lanes[state.lanes.length - 1];
+  const id = Math.max(0, ...state.lanes.map((l) => l.id)) + 1;
+  const lane: LaneState = from
+    ? { ...from, id, shapes: [...from.shapes], mute: false, solo: false }
+    : defaultLane(id);
+  return { ...state, lanes: [...state.lanes, lane], selected: id };
+}
+
+/** Remove a lane (never the last one). */
+export function removeLane(state: VaneState, id: number): VaneState {
+  if (state.lanes.length <= 1) return state;
+  const lanes = state.lanes.filter((l) => l.id !== id);
+  return {
+    ...state,
+    lanes,
+    selected: lanes.some((l) => l.id === state.selected) ? state.selected : lanes[0].id,
+  };
+}
+
+/** The MIDI notes a lane plays from. */
+export function lanePool(l: LaneState): number[] {
+  const base = 12 * (l.octave + 1) + l.root;
+  const steps =
+    l.source === "scale"
+      ? (SCALES.find((s) => s.id === l.scale) ?? SCALES[0]).steps
+      : getChord(l.chord).intervals;
+  return [...new Set(steps.map((s) => base + s).filter((m) => m >= 0 && m <= 127))];
+}
+
+/** What the lane's ArpLane reads (the sliders mapped to its ranges). */
+export function laneSettings(l: LaneState): Partial<ArpLaneSettings> {
+  return {
+    notes: lanePool(l),
+    interval: l.interval,
+    shape: l.shape,
+    shapes: l.shapes,
+    density: l.density,
+    range: 1 + l.range * 3,
+    rotate: l.rotate,
+    gate: 10 + l.gate * 90,
+    velocity: l.velocity,
+    accent: l.accent,
+    barBeats: l.barBeats,
+    beatUnit: l.beatUnit,
+  };
+}
+
+/** Lanes heard: none muted, and with any solo only the soloed ones. */
+export function audible(state: VaneState): Set<number> {
+  const solo = state.lanes.some((l) => l.solo);
+  return new Set(state.lanes.filter((l) => !l.mute && (!solo || l.solo)).map((l) => l.id));
+}
+
+export const NOTE_NAMES = [
+  "C",
+  "C♯",
+  "D",
+  "E♭",
+  "E",
+  "F",
+  "F♯",
+  "G",
+  "A♭",
+  "A",
+  "B♭",
+  "B",
+] as const;
+
+/** "Em7", "C major", for readouts. */
+export function poolName(l: LaneState): string {
+  if (l.source === "scale")
+    return `${NOTE_NAMES[l.root]} ${(SCALES.find((s) => s.id === l.scale) ?? SCALES[0]).name.toLowerCase()}`;
+  return `${NOTE_NAMES[l.root]}${getChord(l.chord).symbol}`;
+}

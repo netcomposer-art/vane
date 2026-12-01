@@ -1,0 +1,82 @@
+/**
+ * VANE's side of the Studio bridge (nc-studio src/bridge.ts is the other side). VANE makes no sound: it takes the
+ * Studio's clock and is a note source on the notes bus (nc-notes' notes contract v1), sending each lane to its own
+ * instrument. Standalone (no Studio, or one too old to have a notes bus) it gets null and only edits.
+ *
+ * Trimmed from CALLIOPE's studio-host.ts (the same bridge, the parts VANE uses).
+ */
+import type { NoteEvent, NotesOffReason, TargetRole } from "@netcomposer/nc-notes";
+import type { ClockLike } from "./clock-follow";
+
+/** How VANE plays one target. */
+export interface StudioNotesTargetSetting {
+  role: TargetRole;
+  on: boolean;
+  transpose?: number;
+}
+
+/** VANE's handle on the notes bus (nc-studio NotesSource). */
+export interface StudioNotesSource {
+  readonly id: string;
+  readonly name: string;
+  /** `target`: only that instance gets these events (each lane plays its own instrument). */
+  send(events: readonly NoteEvent[], target?: string): void;
+  restart(): void;
+  off(reason?: NotesOffReason, atBeat?: number): void;
+  setTarget(target: string, setting: StudioNotesTargetSetting): void;
+  removeTarget(target: string): void;
+  remove(): void;
+  /** What plays now and next, for the Studio's status chip (null: nothing). */
+  status?(status: { now: string; next: string } | null): void;
+}
+
+/** One of the Studio's instances, as a possible target. */
+export interface StudioNotesTarget {
+  readonly instance: string;
+  readonly name: string;
+  readonly type: string;
+  readonly n: number;
+  readonly takesNotes: boolean;
+  readonly takesPitch?: boolean;
+  readonly layerOnly?: boolean;
+}
+
+export interface StudioHost {
+  readonly instance?: string;
+  storageKey?(base: string): string;
+  readonly clock?: ClockLike;
+  notesSource?(name: string): StudioNotesSource;
+  notesTargets?(): StudioNotesTarget[];
+  onNotesTargets?(listener: () => void): () => void;
+}
+
+interface StudioApi {
+  readonly version: number;
+  attach(app: string, options?: { instance?: number }): StudioHost | null;
+}
+
+/** This copy's instance number (`?instance=<n>` on its URL), 1 by default. */
+export function studioInstance(): number {
+  try {
+    const n = Number(new URLSearchParams(window.location.search).get("instance"));
+    return Number.isInteger(n) && n >= 1 && n <= 99 ? n : 1;
+  } catch {
+    return 1;
+  }
+}
+
+let cached: StudioHost | null | undefined;
+
+/** Attach to the Studio as `app` (null: standalone, or a Studio without what VANE needs). */
+export function studioHost(app: string, instance: number = studioInstance()): StudioHost | null {
+  if (cached !== undefined) return cached;
+  cached = null;
+  try {
+    if (typeof window === "undefined" || window.parent === window) return cached;
+    const api = (window.parent as Window & { ncStudio?: StudioApi }).ncStudio;
+    if (api && api.version === 1) cached = api.attach(app, { instance });
+  } catch {
+    // A cross-origin parent throws on property access: not the Studio.
+  }
+  return cached;
+}
