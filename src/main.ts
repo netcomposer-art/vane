@@ -70,7 +70,7 @@ import {
   rotateStep,
   sanitizeState,
 } from "./state";
-import { type StudioNotesTarget, studioHost, studioInstance } from "./studio-host";
+import { type StudioNotesTarget, studioHost, studioInstance, studioPlay } from "./studio-host";
 import "./style.css";
 
 const INSTANCE = studioInstance();
@@ -292,7 +292,15 @@ const header = h(
   ),
 );
 
-const statusLine = h("p", { class: "vane-status", role: "status" });
+/** VANE's own Play (Peter, 2026-12-01, "like CALLIOPE"): plays VANE's lanes alone; the Studio's Play plays everyone. */
+const ownPlayButton = h("button", {
+  class: "nc-btn vane-own-play",
+  type: "button",
+  "data-vane": "own-play",
+});
+ownPlayButton.addEventListener("click", () => ownPlay());
+const statusLine = h("span", { class: "vane-status", role: "status" });
+const transportRow = h("div", { class: "vane-transport" }, ownPlayButton, statusLine);
 const weave = h("section", { class: "vane-weave", "aria-label": "The weave" });
 const table = h("section", { class: "vane-lanes", "aria-label": "Lanes" });
 const detail = h("section", { class: "vane-detail", "aria-label": "Selected lane" });
@@ -302,9 +310,13 @@ const footer = h(
   h("span", {}, "Lanes never restart. A change lands on the next step."),
   h("span", {}, `netcomposer.vane.${NN}`),
 );
-const lanesView = h("div", { class: "vane-lanes-view" }, statusLine, weave, table, detail);
+const lanesView = h("div", { class: "vane-lanes-view" }, weave, table, detail);
 const modView = h("div", { class: "vane-mod" });
-app.append(header, h("main", { class: "nc-page-body vane-body" }, lanesView, modView), footer);
+app.append(
+  header,
+  h("main", { class: "nc-page-body vane-body" }, transportRow, lanesView, modView),
+  footer,
+);
 
 // ------------------------------------------------------------------------------------------------- lanes
 
@@ -1158,16 +1170,91 @@ function paintMod(): void {
 
 // ------------------------------------------------------------------------------------------------- paint and run
 
+// ---- own Play (as CALLIOPE's)
+
+/** This copy's id with the Studio's play owner ("vane", "vane#2"). */
+const MY_ID = host?.instance ?? (INSTANCE === 1 ? "vane" : `vane#${INSTANCE}`);
+const playOwner = host ? studioPlay() : null;
+/** Out of this run of the clock: another instrument's own Play, LUPA alone, or VANE's own Stop. */
+let sittingOut = false;
+/** Whether this run of the clock includes VANE: the Studio's Play or its own. */
+function startIncludes(): boolean {
+  if (!host || !playOwner) return true;
+  const owner = playOwner.owner();
+  return owner === null || owner === "studio" || owner === MY_ID;
+}
+/** VANE plays now (its Play reads Stop). */
+function playingNow(): boolean {
+  return transport().running && driver.playing && !sittingOut;
+}
+/** Come into a running clock on the next step, the lanes where they would be (never restarted). */
+function comeIn(): void {
+  sittingOut = false;
+  const t = transport();
+  if (!t.running || driver.playing) return;
+  driver.start(t.beatAt(Math.max(t.startTime ?? sharedNow(), sharedNow())), true);
+}
+function goOut(): void {
+  sittingOut = true;
+  if (driver.playing) driver.stop();
+}
+/** Stopped: start the Studio's clock with VANE alone. Running: come in (Play along) or go out (Stop). */
+function ownPlay(): void {
+  const t = transport();
+  if (t.running) {
+    if (playingNow()) {
+      goOut();
+      playOwner?.out?.(MY_ID);
+    } else comeIn();
+  } else {
+    playOwner?.claim(MY_ID);
+    sittingOut = false;
+    (clock as unknown as { play?(r: { at: number }): boolean } | null)?.play?.({ at: sharedNow() });
+  }
+  paintStatus();
+}
+playOwner?.member?.(MY_ID, () => playingNow());
+playOwner?.onAll(() => {
+  if (sittingOut || !driver.playing) comeIn();
+  paintStatus();
+});
+// A start decides again whether VANE is in (before the driver follows it).
+clock?.onChange((c) => {
+  if (c.kind === "start") sittingOut = !startIncludes();
+});
+
 function paintStatus(): void {
+  const t = transport();
+  const on = playingNow();
+  const lupaJams = t.running && playOwner?.owner() === "looper";
+  const canPlay = !!host && !!source && !!clock;
+  ownPlayButton.hidden = !canPlay;
+  const label = on ? "Stop" : t.running ? "Play along" : "Play";
+  const key = `${on}|${label}`;
+  if (ownPlayButton.dataset.key !== key) {
+    ownPlayButton.dataset.key = key;
+    ownPlayButton.dataset.on = String(on);
+    ownPlayButton.setAttribute("aria-pressed", String(on));
+    ownPlayButton.replaceChildren(
+      h("span", { class: on ? "vane-stop-mark" : "vane-play-mark", "aria-hidden": "true" }),
+      label,
+    );
+  }
   const l = lane(state.selected);
   const place = driver.place(l.id);
   const where = !host
     ? "Open VANE in the Studio to play it."
     : !source
       ? "This Studio is too old for VANE."
-      : transport().running
-        ? "Playing with the Studio."
-        : "Plays with the Studio's Play.";
+      : on
+        ? lupaJams
+          ? "In LUPA's loop."
+          : "Playing."
+        : t.running
+          ? lupaJams
+            ? "LUPA is looping. Play along to come in."
+            : "The Studio plays without VANE. Play along to come in."
+          : "Play plays VANE's lanes alone. The Studio's Play plays everything.";
   statusLine.textContent = `${where}  ${place ? `Lane ${state.lanes.indexOf(l) + 1} · step ${place.steps.toLocaleString()}` : ""}`;
 }
 function paint(): void {
@@ -1179,14 +1266,14 @@ function paint(): void {
     paintWeave();
     paintTable();
     paintDetail();
-    paintStatus();
   } else paintMod();
+  paintStatus();
   addButton.disabled = state.lanes.length >= MAX_LANES;
 }
 
 sync();
 paint();
-if (clock) followClock(clock, driver, sharedNow);
+if (clock) followClock(clock, driver, sharedNow, { include: () => !sittingOut });
 host?.onNotesTargets?.(() => {
   // A lane whose instrument left keeps its other settings; it plays nothing until one is picked.
   const ids = new Set(targets().map((t) => t.instance));
@@ -1217,8 +1304,8 @@ const frame = (ts: number) => {
   if (view === "lanes") drawWeave();
   if (ts - lastStatus > 250) {
     lastStatus = ts;
-    if (view === "lanes") paintStatus();
-    else paintModLive();
+    paintStatus();
+    if (view === "mod") paintModLive();
   }
   requestAnimationFrame(frame);
 };

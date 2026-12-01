@@ -27,6 +27,35 @@
   margin: 0;
   font-family: var(--nc-ui-font-readout);
   white-space: pre;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* VANE's own Play, as CALLIOPE's: the kit button, a play or stop mark, then the status. */
+.vane-transport {
+  display: flex;
+  align-items: center;
+  gap: var(--nc-ui-space-16);
+}
+.vane-transport .nc-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--nc-ui-space-8);
+  width: auto;
+  padding-inline: var(--nc-ui-space-16);
+}
+.vane-play-mark {
+  width: 0;
+  height: 0;
+  border-left: var(--nc-ui-space-8) solid currentColor;
+  border-top: var(--nc-ui-space-5) solid transparent;
+  border-bottom: var(--nc-ui-space-5) solid transparent;
+}
+.vane-stop-mark {
+  width: var(--nc-ui-space-8);
+  height: var(--nc-ui-space-8);
+  background: currentColor;
 }
 .vane-foot {
   display: flex;

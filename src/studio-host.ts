@@ -56,9 +56,30 @@ export interface StudioHost {
   onSituationSources?(listener: () => void): () => void;
 }
 
+/** Who started the Studio's clock (nc-studio play-owner.ts): an instrument's own Play plays it alone. */
+export interface StudioPlay {
+  owner(): string | null;
+  claim(id: string): void;
+  onAll(listener: () => void): () => void;
+  member?(id: string, isIn: () => boolean): () => void;
+  out?(id: string): void;
+}
+
 interface StudioApi {
   readonly version: number;
   attach(app: string, options?: { instance?: number }): StudioHost | null;
+  readonly play?: StudioPlay;
+}
+
+/** The Studio's play owner (null: standalone, or a Studio without one). */
+export function studioPlay(): StudioPlay | null {
+  try {
+    if (typeof window === "undefined" || window.parent === window) return null;
+    const api = (window.parent as Window & { ncStudio?: StudioApi }).ncStudio;
+    return api && api.version === 1 ? (api.play ?? null) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** This copy's instance number (`?instance=<n>` on its URL), 1 by default. */
