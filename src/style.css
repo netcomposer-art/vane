@@ -213,6 +213,21 @@
 .vane-level {
   --vane-ramp: var(--vane-indigo);
 }
+.vane-row:not([data-selected]) .vane-knob {
+  visibility: hidden;
+}
+.vane-row {
+  cursor: default;
+}
+.vane-rename {
+  all: unset;
+  box-sizing: border-box;
+  width: 100%;
+  font-weight: var(--nc-ui-control-weight);
+  font-size: var(--nc-ui-font-size-sm);
+  color: var(--nc-ui-text);
+  border-bottom: var(--nc-ui-hairline) solid var(--nc-ui-text);
+}
 .vane-knob {
   grid-area: knob;
   align-self: baseline;
