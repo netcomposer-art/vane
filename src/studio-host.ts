@@ -54,6 +54,8 @@ export interface StudioHost {
   /** The situation sources now ("ARIA 1"). */
   situationSources?(): { id: string; name: string }[];
   onSituationSources?(listener: () => void): () => void;
+  /** Hear what is played by hand on every instance (nc-notes `played`): the source instance and its events. */
+  onPlayed?(listener: (source: string, events: unknown[]) => void): () => void;
 }
 
 /** Who started the Studio's clock (nc-studio play-owner.ts): an instrument's own Play plays it alone. */

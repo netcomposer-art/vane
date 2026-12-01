@@ -25,6 +25,7 @@ import { parseSituationMessage } from "@netcomposer/nc-situation";
 import { createSlider } from "@netcomposer/nc-ui";
 import { type ClockLike, followClock } from "./clock-follow";
 import { Driver, type LaneSpec, TICK_MS, type TransportLike } from "./driver";
+import { Keys, type PlayedLike } from "./keys";
 import {
   ARIA_SOURCES,
   type AriaSource,
@@ -70,6 +71,7 @@ import {
   laneSettings,
   levelText,
   nextShape,
+  noteName,
   patchLane,
   poolName,
   removeLane,
@@ -207,10 +209,30 @@ function syncDriver(): void {
       target: l.target,
       on: heard.has(l.id),
       level: gainFromFader(l.level),
-      settings: laneSettings(playing),
+      settings: laneSettings(playing, keys.notes(l.keysFrom, l.hold)),
     };
   });
   driver.setLanes(specs);
+}
+/** Keys in: what is held on each instrument (keys.ts). */
+const keys = new Keys();
+/** Each Keys lane's readout: the notes it plays from now. */
+function paintHeld(): void {
+  for (const el of table.querySelectorAll<HTMLElement>(".vane-held")) {
+    const l = state.lanes.find((x) => String(x.id) === el.dataset.lane);
+    if (!l) continue;
+    const notes = keys.notes(l.keysFrom, l.hold);
+    const from = l.keysFrom ? targetName(l.keysFrom) : null;
+    el.textContent = notes.length
+      ? notes.map(noteName).join(" ")
+      : from
+        ? `Play keys on ${from}`
+        : "Choose an instrument";
+    el.dataset.empty = String(!notes.length);
+  }
+}
+function targetName(instance: string): string {
+  return targets().find((t) => t.instance === instance)?.name ?? instance;
 }
 /** Live slider offsets per lane (smoothed toward the modulation's target). */
 const live = new Map<number, Partial<Record<SliderKey, number>>>();
@@ -407,10 +429,44 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
     [
       { value: "chord", label: "Chord" },
       { value: "scale", label: "Scale" },
+      ...(host?.onPlayed ? [{ value: "keys", label: "Keys" }] : []),
     ],
     l.source,
-    (v) => setLane(l.id, { source: v === "scale" ? "scale" : "chord" }),
+    (v) => {
+      const source = v === "scale" || v === "keys" ? v : "chord";
+      // Keys: from the lane's own instrument when it has one, else the first Synth.
+      const from =
+        source === "keys" && !l.keysFrom
+          ? (l.target ??
+            list.find((t) => t.type === "astrid-synth")?.instance ??
+            list[0]?.instance ??
+            null)
+          : l.keysFrom;
+      setLane(l.id, { source, keysFrom: from });
+    },
   );
+  const fromPick = select(
+    "vane-from",
+    "Keys from",
+    [
+      { value: "", label: "No instrument" },
+      ...list.map((t) => ({ value: t.instance, label: t.name })),
+    ],
+    l.keysFrom ?? "",
+    (v) => setLane(l.id, { keysFrom: v || null }),
+  );
+  const holdButton = h(
+    "button",
+    {
+      class: "vane-text-btn vane-hold",
+      type: "button",
+      "aria-pressed": String(l.hold),
+      title: "Hold: the last keys keep playing after you let go",
+    },
+    "Hold",
+  );
+  holdButton.addEventListener("click", () => setLane(l.id, { hold: !l.hold }));
+  const held = h("span", { class: "vane-held", "data-lane": String(l.id) });
   const rootPick = select(
     "vane-root",
     "Root",
@@ -520,8 +576,12 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
     h(
       "div",
       { class: "vane-cell vane-notes" },
-      h("div", { class: "vane-pair" }, sourcePick, rootPick, octavePick),
-      kindPick,
+      ...(l.source === "keys"
+        ? [
+            h("div", { class: "vane-pair vane-keys" }, sourcePick, fromPick),
+            h("div", { class: "vane-keys-held" }, holdButton, held),
+          ]
+        : [h("div", { class: "vane-pair" }, sourcePick, rootPick, octavePick), kindPick]),
     ),
     h("div", { class: "vane-cell" }, rate),
     h("div", { class: "vane-cell" }, time),
@@ -622,6 +682,7 @@ function clearSelected(): void {
 }
 
 function paintTable(): void {
+  queueMicrotask(paintHeld);
   const list = targets();
   const head = h(
     "div",
@@ -1386,6 +1447,14 @@ host?.onNotesTargets?.(() => {
   for (const l of state.lanes)
     if (l.target && !ids.has(l.target)) next = patchLane(next, l.id, { target: null });
   apply(next);
+});
+// Keys in: every hand-played note in the Studio; a change re-reads the Keys lanes on the next step.
+host?.onPlayed?.((source, events) => {
+  if (!Array.isArray(events) || !keys.take(source, events as PlayedLike[])) return;
+  if (state.lanes.some((l) => l.source === "keys" && l.keysFrom === source)) {
+    syncDriver();
+    paintHeld();
+  }
 });
 window.setInterval(() => {
   modTick();
