@@ -1,3 +1,11 @@
+import {
+  type LatLon,
+  field,
+  latLonText,
+  placeOffsetText,
+  placeSound,
+  readLatLon,
+} from "@netcomposer/meridian";
 /**
  * VANE / ARP: the Studio's arp module (Peter, 2026-12-01). Up to four lanes, each an arp that never restarts, played
  * into the instrument it picks, on the Studio clock. It makes no sound itself.
@@ -13,9 +21,31 @@ import {
   CHORD_LIBRARY,
   LANE_SHAPE_ORDERS,
 } from "@netcomposer/nc-notes";
+import { parseSituationMessage } from "@netcomposer/nc-situation";
 import { createSlider } from "@netcomposer/nc-ui";
 import { type ClockLike, followClock } from "./clock-follow";
 import { Driver, type LaneSpec, TICK_MS, type TransportLike } from "./driver";
+import {
+  ARIA_SOURCES,
+  type AriaSource,
+  MOD_EVENTS,
+  MOD_RESPONSES,
+  MOD_SOURCES,
+  type ModEvent,
+  type ModResponse,
+  type ModSource,
+  PLACE_SOURCES,
+  SOURCE_NAMES,
+  type SourceValues,
+  ariaValue,
+  isPlace,
+  moved,
+  offsets,
+  opens,
+  placeValues,
+  setAmount,
+  smooth,
+} from "./mod";
 import {
   LANE_RATES,
   type LaneState,
@@ -33,12 +63,14 @@ import {
   audible,
   defaultState,
   laneSettings,
+  nextShape,
   patchLane,
   poolName,
   removeLane,
+  rotateStep,
   sanitizeState,
 } from "./state";
-import { type StudioNotesTarget, studioHost, studioInstance } from "./studio-host";
+import { type StudioNotesTarget, studioHost, studioInstance, studioPlay } from "./studio-host";
 import "./style.css";
 
 const INSTANCE = studioInstance();
@@ -153,17 +185,32 @@ function defaultTarget(): string | null {
 }
 
 let routed = new Set<string>();
+/** Each lane as it plays now: its sliders moved by the modulation (live offsets), never past their ends. */
+function syncDriver(): void {
+  const heard = audible(state);
+  const specs: LaneSpec[] = state.lanes.map((l) => {
+    const off = live.get(l.id);
+    const playing = off
+      ? {
+          ...l,
+          ...Object.fromEntries(SLIDERS.map((k) => [k, moved(l[k], off[k] ?? 0)])),
+        }
+      : l;
+    return {
+      id: l.id,
+      target: l.target,
+      on: heard.has(l.id),
+      level: l.level,
+      settings: laneSettings(playing),
+    };
+  });
+  driver.setLanes(specs);
+}
+/** Live slider offsets per lane (smoothed toward the modulation's target). */
+const live = new Map<number, Partial<Record<SliderKey, number>>>();
 /** Tell the bus which instruments VANE plays, and the driver what each lane is. */
 function sync(): void {
-  const heard = audible(state);
-  const specs: LaneSpec[] = state.lanes.map((l) => ({
-    id: l.id,
-    target: l.target,
-    on: heard.has(l.id),
-    level: l.level,
-    settings: laneSettings(l),
-  }));
-  driver.setLanes(specs);
+  syncDriver();
   const want = new Set(state.lanes.map((l) => l.target).filter((t): t is string => !!t));
   for (const t of want) if (!routed.has(t)) source?.setTarget(t, { role: "chord", on: true });
   for (const t of routed) if (!want.has(t)) source?.removeTarget(t);
@@ -191,6 +238,19 @@ if (host && state.lanes.length === 1 && !state.lanes[0].target) {
 const app = document.getElementById("app") as HTMLElement;
 app.classList.add("nc", "nc-page");
 
+type View = "lanes" | "mod";
+let view: View = "lanes";
+const viewButtons = new Map<View, HTMLButtonElement>();
+function viewButton(v: View, label: string): HTMLButtonElement {
+  const b = h("button", { class: "vane-view", type: "button", "data-vane-view": v }, label);
+  b.addEventListener("click", () => {
+    view = v;
+    syncWants();
+    paint();
+  });
+  viewButtons.set(v, b);
+  return b;
+}
 const addButton = h(
   "button",
   { class: "nc-page-action", type: "button", "data-vane": "add" },
@@ -219,10 +279,28 @@ const header = h(
     ),
     h("p", { class: "nc-page-sub" }, "A TRIKI instrument."),
   ),
-  h("div", { class: "nc-page-actions" }, addButton),
+  h(
+    "div",
+    { class: "nc-page-actions vane-actions" },
+    h(
+      "nav",
+      { class: "vane-views", "aria-label": "Views" },
+      viewButton("lanes", "Lanes"),
+      viewButton("mod", "Modulation"),
+    ),
+    addButton,
+  ),
 );
 
-const statusLine = h("p", { class: "vane-status", role: "status" });
+/** VANE's own Play (Peter, 2026-12-01, "like CALLIOPE"): plays VANE's lanes alone; the Studio's Play plays everyone. */
+const ownPlayButton = h("button", {
+  class: "nc-btn vane-own-play",
+  type: "button",
+  "data-vane": "own-play",
+});
+ownPlayButton.addEventListener("click", () => ownPlay());
+const statusLine = h("span", { class: "vane-status", role: "status" });
+const transportRow = h("div", { class: "vane-transport" }, ownPlayButton, statusLine);
 const weave = h("section", { class: "vane-weave", "aria-label": "The weave" });
 const table = h("section", { class: "vane-lanes", "aria-label": "Lanes" });
 const detail = h("section", { class: "vane-detail", "aria-label": "Selected lane" });
@@ -232,9 +310,11 @@ const footer = h(
   h("span", {}, "Lanes never restart. A change lands on the next step."),
   h("span", {}, `netcomposer.vane.${NN}`),
 );
+const lanesView = h("div", { class: "vane-lanes-view" }, weave, table, detail);
+const modView = h("div", { class: "vane-mod" });
 app.append(
   header,
-  h("main", { class: "nc-page-body vane-body" }, statusLine, weave, table, detail),
+  h("main", { class: "nc-page-body vane-body" }, transportRow, lanesView, modView),
   footer,
 );
 
@@ -588,31 +668,612 @@ function drawWeave(): void {
   }
 }
 
+// ------------------------------------------------------------------------------------------------- modulation
+
+/** ARIA's signals now (null: none yet, or no ARIA). */
+const aria: Record<AriaSource, number | null> = {
+  energy: null,
+  tiltX: null,
+  tiltY: null,
+  heading: null,
+};
+let shakeLevel = 0;
+let ariaStatus: { state: string; station: string | null } | null = null;
+let offSituation: (() => void) | null = null;
+let wantsKey = "";
+const ariaUsed = (src: readonly ModSource[]) =>
+  src.some((s) => Object.keys(state.mod.amounts[s] ?? {}).length > 0);
+/** Ask ARIA only for what is used (or shown). */
+function syncWants(): void {
+  const open = view === "mod";
+  const energy = open || ariaUsed(["energy"]);
+  const motion = open || ariaUsed(["tiltX", "tiltY", "heading"]) || state.mod.event !== "none";
+  const key = `${energy}${motion}`;
+  if (key === wantsKey) return;
+  wantsKey = key;
+  offSituation?.();
+  offSituation = null;
+  if (!energy && !motion) return;
+  try {
+    offSituation = host?.situationIn?.(receiveSituation, { energy, motion }) ?? null;
+  } catch {
+    offSituation = null;
+  }
+}
+function receiveSituation(raw: unknown): void {
+  const m = parseSituationMessage(raw);
+  if (!m) return;
+  if (m.kind === "energy") {
+    const f = m.frames.at(-1);
+    if (f) aria.energy = f.value;
+  } else if (m.kind === "motion") {
+    const f = m.frames.at(-1);
+    if (f) {
+      aria.tiltX = f.tiltX;
+      aria.tiltY = f.tiltY;
+      aria.heading = f.heading;
+      shakeLevel = f.shake;
+    }
+  } else if (m.kind === "shake") {
+    if (state.mod.event !== "none") shakePending = true;
+  } else if (m.kind === "status") {
+    ariaStatus = { state: m.state, station: m.station?.name ?? null };
+  } else if (m.kind === "off" && m.reason === "removed") {
+    for (const k of ARIA_SOURCES) aria[k] = null;
+    shakeLevel = 0;
+    ariaStatus = null;
+  }
+}
+function ariaName(): string | null {
+  try {
+    return host?.situationSources?.()[0]?.name ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The Place: this browser's (shared with ASTRID's Place), never a song's or a link's. */
+const PLACE_KEY = "netcomposer.astrid.place.v1";
+interface PlaceSaved {
+  on: boolean;
+  amount: number;
+}
+function readPlace(): PlaceSaved {
+  try {
+    const raw = JSON.parse(store()?.getItem(PLACE_KEY) ?? "null") as Partial<PlaceSaved> | null;
+    const amount =
+      typeof raw?.amount === "number" && Number.isFinite(raw.amount)
+        ? Math.min(100, Math.max(0, Math.round(raw.amount)))
+        : 100;
+    return { on: raw?.on === true, amount };
+  } catch {
+    return { on: false, amount: 100 };
+  }
+}
+let place = readPlace();
+let where: LatLon | null = null;
+let placeStatus: "off" | "asking" | "on" | "blocked" | "none" = "off";
+function locate(): void {
+  const geo = typeof navigator !== "undefined" ? navigator.geolocation : undefined;
+  if (!geo) {
+    placeStatus = "none";
+    return;
+  }
+  placeStatus = "asking";
+  geo.getCurrentPosition(
+    (pos) => {
+      where = readLatLon({ lat: pos.coords.latitude, lon: pos.coords.longitude });
+      placeStatus = where ? "on" : "none";
+      if (view === "mod") paintMod();
+    },
+    () => {
+      placeStatus = "blocked";
+      if (view === "mod") paintMod();
+    },
+    { maximumAge: 10 * 60 * 1000, timeout: 20000 },
+  );
+}
+function turnPlace(on: boolean): void {
+  place = { ...place, on };
+  try {
+    store()?.setItem(PLACE_KEY, JSON.stringify(place));
+  } catch {
+    // private mode: this visit only
+  }
+  if (on) locate();
+  else placeStatus = "off";
+  paintMod();
+}
+
+function sourceValues(): SourceValues {
+  const v: SourceValues = {};
+  for (const s of ARIA_SOURCES) v[s] = ariaValue(s, aria[s]);
+  if (place.on && where) Object.assign(v, placeValues(where, place.amount / 100));
+  return v;
+}
+
+/** The Studio's bar now (null: stopped). */
+function studioBar(): number | null {
+  const t = transport();
+  return t.running ? Math.floor(t.beatAt(sharedNow()) / 4) : null;
+}
+let shakePending = false;
+let accentBar: number | null = null;
+let heldBar: number | null = null;
+let held: Partial<Record<SliderKey, number>> = {};
+let lastTick = performance.now();
+/** Each tick: move the live offsets toward the modulation (Smoothed, Held per bar or Instant), and Shake on the bar. */
+function modTick(): void {
+  const now = performance.now();
+  const dt = (now - lastTick) / 1000;
+  lastTick = now;
+  const bar = studioBar();
+  const m = state.mod;
+  let target = offsets(m, sourceValues());
+  if (m.response === "bar") {
+    if (bar !== heldBar) held = target;
+    target = held;
+  }
+  if (bar !== heldBar) {
+    if (shakePending) {
+      shakePending = false;
+      shake(m.event, bar);
+    }
+    heldBar = bar;
+  } else if (shakePending && bar === null) {
+    shakePending = false;
+    shake(m.event, null);
+  }
+  let changed = false;
+  for (const l of state.lanes) {
+    const on = m.lane === null || m.lane === l.id;
+    const cur = live.get(l.id) ?? {};
+    const next: Partial<Record<SliderKey, number>> = {};
+    for (const k of SLIDERS) {
+      let t = on ? (target[k] ?? 0) : 0;
+      if (k === "accent" && on && accentBar !== null && bar === accentBar) t = 1;
+      const c = cur[k] ?? 0;
+      const n =
+        m.response === "smooth" && !(k === "accent" && accentBar === bar) ? smooth(c, t, dt) : t;
+      const v = Math.abs(n) < 1e-4 ? 0 : n;
+      if (v) next[k] = v;
+      if (Math.abs(v - c) > 1e-3 || (v === 0 && c !== 0)) changed = true;
+    }
+    live.set(l.id, next);
+  }
+  if (accentBar !== null && bar !== null && bar > accentBar) accentBar = null;
+  if (changed) syncDriver();
+}
+/** Shake: the event the Modulation sets, on the lanes it applies to. */
+function shake(event: ModEvent, bar: number | null): void {
+  if (event === "accent") {
+    if (bar !== null) accentBar = bar;
+    return;
+  }
+  if (event !== "shape" && event !== "rotate") return;
+  let next = state;
+  for (const l of state.lanes) {
+    if (state.mod.lane !== null && state.mod.lane !== l.id) continue;
+    next = patchLane(next, l.id, event === "shape" ? nextShape(l) : rotateStep(l));
+  }
+  apply(next, view === "lanes");
+}
+
+function setMod(patch: Partial<VaneState["mod"]>, rebuild = true): void {
+  apply({ ...state, mod: { ...state.mod, ...patch } }, false);
+  syncWants();
+  if (rebuild) paintMod();
+}
+
+// The Modulation view: Sources (ARIA, Place) on the left, the Moves matrix on the right.
+const meters = new Map<ModSource | "shake", { fill: HTMLElement; text: HTMLElement }>();
+function meterRow(key: ModSource | "shake", name: string): HTMLElement {
+  const fill = h("span", { class: "vane-meter-fill" });
+  const text = h("span", { class: "vane-meter-value" }, "—");
+  meters.set(key, { fill, text });
+  return h(
+    "div",
+    { class: "vane-meter-row" },
+    h("span", { class: "vane-meter-name" }, name),
+    h("span", { class: "vane-meter-track", "aria-hidden": "true" }, fill),
+    text,
+  );
+}
+const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)}`;
+let ariaHead: HTMLElement | null = null;
+function paintModLive(): void {
+  const set = (k: ModSource | "shake", pct: number | null, text: string) => {
+    const m = meters.get(k);
+    if (!m) return;
+    m.fill.style.setProperty(
+      "--vane-p",
+      `${Math.round(Math.max(0, Math.min(1, pct ?? 0)) * 100)}%`,
+    );
+    m.text.textContent = pct === null ? "—" : text;
+  };
+  set("energy", aria.energy, aria.energy === null ? "" : aria.energy.toFixed(2));
+  set("tiltX", aria.tiltX === null ? null : (aria.tiltX + 1) / 2, signed(aria.tiltX ?? 0));
+  set("tiltY", aria.tiltY === null ? null : (aria.tiltY + 1) / 2, signed(aria.tiltY ?? 0));
+  set("heading", aria.heading, `${Math.round((aria.heading ?? 0) * 360)}°`);
+  set(
+    "shake",
+    aria.tiltX === null ? null : shakeLevel,
+    shakeLevel > 0.05 ? shakeLevel.toFixed(2) : "still",
+  );
+  if (ariaHead) ariaHead.textContent = ariaLine();
+  if (place.on && where) {
+    const s = placeSound(where, place.amount / 100);
+    const v = placeValues(where, place.amount / 100);
+    set("distance", s.u, s.u.toFixed(2));
+    set("bearing", s.bearing / 360, `${Math.round(s.bearing)}°`);
+    set(
+      "latitude",
+      Math.abs(where.lat) / 90,
+      `${Math.abs(where.lat).toFixed(1)}° ${where.lat >= 0 ? "N" : "S"}`,
+    );
+    set("character", (field(where, 1) + 1) / 2, signed(v.character));
+  } else for (const k of PLACE_SOURCES) set(k, null, "");
+}
+function ariaLine(): string {
+  const name = ariaName();
+  if (!host?.situationIn) return "Open VANE in the Studio";
+  if (!name) return "No ARIA in this Studio";
+  const st = ariaStatus;
+  return [name, st?.station ?? "Ground", st?.state ?? "…"].join(" · ");
+}
+
+function compass(home: number | null): SVGSVGElement {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 44 44");
+  svg.setAttribute("class", "vane-compass");
+  svg.setAttribute("role", "img");
+  const ring = document.createElementNS(NS, "circle");
+  for (const [k, v] of [
+    ["cx", "22"],
+    ["cy", "22"],
+    ["r", "20"],
+  ])
+    ring.setAttribute(k, v);
+  ring.setAttribute("class", "vane-compass-ring");
+  const dot = document.createElementNS(NS, "circle");
+  for (const [k, v] of [
+    ["cx", "22"],
+    ["cy", "22"],
+    ["r", "1.5"],
+  ])
+    dot.setAttribute(k, v);
+  dot.setAttribute("class", "vane-compass-dot");
+  svg.append(ring, dot);
+  if (home !== null) {
+    const a = (home * Math.PI) / 180;
+    const line = document.createElementNS(NS, "line");
+    for (const [k, v] of [
+      ["x1", "22"],
+      ["y1", "22"],
+      ["x2", String(22 + 18 * Math.sin(a))],
+      ["y2", String(22 - 18 * Math.cos(a))],
+    ])
+      line.setAttribute(k, v);
+    line.setAttribute("class", "vane-compass-needle");
+    svg.append(line);
+    svg.setAttribute("aria-label", `Home, Shelter Island, lies ${Math.round(home)}° from here`);
+  } else svg.setAttribute("aria-label", "Shelter Island");
+  return svg;
+}
+
+function sourceHead(title: string, right: HTMLElement | string): HTMLElement {
+  return h("div", { class: "vane-src-head" }, h("span", { class: "vane-label" }, title), right);
+}
+
+/** One matrix cell: a bipolar amount, −100…+100, centred. Drag across it; double-click returns it to 0. */
+function modCell(s: ModSource, k: SliderKey, index: number): HTMLElement {
+  if (!opens(s, k))
+    return h("span", {
+      class: "vane-cell-mod",
+      "data-off": "true",
+      title: "Place keeps the score: Gate, Velocity and Accent only",
+    });
+  const cell = h("span", {
+    class: "vane-cell-mod",
+    role: "slider",
+    tabindex: "0",
+    "aria-label": `${SOURCE_NAMES[s]} to ${k[0].toUpperCase()}${k.slice(1)}`,
+    "aria-valuemin": "-100",
+    "aria-valuemax": "100",
+  });
+  cell.style.setProperty("--vane-ramp", `var(--nc-ui-slider-ramp-${index + 1})`);
+  const bar = h("span", { class: "vane-cell-bar" });
+  const thumb = h("span", { class: "vane-cell-thumb" });
+  const text = h("span", { class: "vane-cell-text" });
+  cell.append(
+    h("span", { class: "vane-cell-track" }),
+    h("span", { class: "vane-cell-mid" }),
+    bar,
+    thumb,
+    text,
+  );
+  const show = (v: number) => {
+    const amt = Math.round(v * 100);
+    bar.style.setProperty("--vane-a", `${Math.min(0, amt) / 2 + 50}%`);
+    bar.style.setProperty("--vane-w", `${Math.abs(amt) / 2}%`);
+    thumb.style.setProperty("--vane-a", `${50 + amt / 2}%`);
+    cell.dataset.set = amt ? "true" : "false";
+    text.textContent = amt ? `${amt > 0 ? "+" : "−"}${Math.abs(amt)}` : "";
+    cell.setAttribute("aria-valuenow", String(amt));
+  };
+  const get = () => state.mod.amounts[s]?.[k] ?? 0;
+  const put = (v: number) => {
+    const snapped = Math.abs(v) < 0.04 ? 0 : Math.round(v * 20) / 20;
+    setMod(setAmount(state.mod, s, k, snapped), false);
+    show(get());
+  };
+  show(get());
+  const fromX = (e: PointerEvent) => {
+    const r = cell.getBoundingClientRect();
+    return Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width) * 2 - 1));
+  };
+  cell.addEventListener("pointerdown", (e) => {
+    cell.setPointerCapture(e.pointerId);
+    put(fromX(e));
+  });
+  cell.addEventListener("pointermove", (e) => {
+    if (cell.hasPointerCapture(e.pointerId)) put(fromX(e));
+  });
+  cell.addEventListener("dblclick", () => put(0));
+  cell.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 0.25 : 0.05;
+    if (e.key === "ArrowRight" || e.key === "ArrowUp") put(get() + step);
+    else if (e.key === "ArrowLeft" || e.key === "ArrowDown") put(get() - step);
+    else if (e.key === "Home" || e.key === "Backspace" || e.key === "Delete" || e.key === "0")
+      put(0);
+    else return;
+    e.preventDefault();
+  });
+  return cell;
+}
+
+function paintMod(): void {
+  meters.clear();
+  // ARIA
+  ariaHead = h("span", { class: "vane-mono" }, ariaLine());
+  const ariaBlock = h(
+    "div",
+    { class: "vane-src" },
+    sourceHead("ARIA", ariaHead),
+    ...ARIA_SOURCES.map((s) => meterRow(s, SOURCE_NAMES[s])),
+    meterRow("shake", "Shake"),
+    h(
+      "p",
+      { class: "vane-note" },
+      "The ground, the phone in your hand: the situation moves the lanes around where you set them.",
+    ),
+  );
+  // Place
+  const toggle = h(
+    "button",
+    {
+      class: "vane-toggle",
+      type: "button",
+      "aria-pressed": String(place.on),
+      "data-vane": "place",
+    },
+    place.on ? "On" : "Off",
+  );
+  toggle.addEventListener("click", () => turnPlace(!place.on));
+  const s = place.on && where ? placeSound(where, 1) : null;
+  const whereLine = !place.on
+    ? "Off: the lanes play as set."
+    : placeStatus === "asking"
+      ? "Finding your place…"
+      : placeStatus === "blocked"
+        ? "This browser said no to its location."
+        : placeStatus === "none"
+          ? "No location here."
+          : where
+            ? latLonText(where)
+            : "…";
+  const placeBlock = h(
+    "div",
+    { class: "vane-src" },
+    sourceHead("Place", toggle),
+    h(
+      "div",
+      { class: "vane-place" },
+      compass(s ? s.home : null),
+      h(
+        "div",
+        { class: "vane-place-text" },
+        h("span", {}, whereLine),
+        h("span", { class: "vane-mono" }, s ? placeOffsetText(s) : "SI 0 km"),
+      ),
+    ),
+    ...PLACE_SOURCES.map((p) => meterRow(p, SOURCE_NAMES[p])),
+    h(
+      "p",
+      { class: "vane-note" },
+      "Your place colours how the lanes are played, never what they play: the notes and rhythms stay the score. It belongs to your browser, never to a song or a link.",
+    ),
+  );
+  // Moves
+  const applies = select(
+    "vane-applies",
+    "Applies to",
+    [
+      { value: "all", label: "All lanes" },
+      ...state.lanes.map((l, i) => ({ value: String(l.id), label: `Lane ${i + 1}` })),
+    ],
+    state.mod.lane === null || !state.lanes.some((l) => l.id === state.mod.lane)
+      ? "all"
+      : String(state.mod.lane),
+    (v) => setMod({ lane: v === "all" ? null : Number(v) }),
+  );
+  const head = h(
+    "div",
+    { class: "vane-mod-grid vane-mod-head", "aria-hidden": "true" },
+    h("span", {}),
+    ...SLIDERS.map((k) => h("span", {}, k[0].toUpperCase() + k.slice(1))),
+  );
+  const rows = MOD_SOURCES.map((src) =>
+    h(
+      "div",
+      {
+        class: "vane-mod-grid vane-mod-row",
+        "data-group": isPlace(src) ? "place" : "aria",
+        "data-first": String(src === PLACE_SOURCES[0]),
+      },
+      h(
+        "span",
+        { class: "vane-mod-name" },
+        SOURCE_NAMES[src],
+        " ",
+        h("span", { class: "vane-sub" }, isPlace(src) ? "Place" : "ARIA"),
+      ),
+      ...SLIDERS.map((k, i) => modCell(src, k, i)),
+    ),
+  );
+  const event = select("vane-event", "A shake, on the next bar", MOD_EVENTS, state.mod.event, (v) =>
+    setMod({ event: v as ModEvent }, false),
+  );
+  const response = select("vane-response", "Response", MOD_RESPONSES, state.mod.response, (v) =>
+    setMod({ response: v as ModResponse }, false),
+  );
+  const moves = h(
+    "section",
+    { class: "vane-moves", "aria-label": "Moves" },
+    h(
+      "div",
+      { class: "vane-moves-head" },
+      h("span", { class: "vane-label" }, "Moves"),
+      h(
+        "span",
+        { class: "vane-sub" },
+        "Drag across a cell: right pushes the slider up, left pulls it down. Around where you set it, never past its ends.",
+      ),
+      h("label", { class: "vane-inline" }, "Applies to", applies),
+    ),
+    head,
+    ...rows,
+    h(
+      "div",
+      { class: "vane-moves-foot" },
+      h("label", { class: "vane-inline" }, "A shake, on the next bar", event),
+      h("label", { class: "vane-inline" }, "Response", response),
+    ),
+  );
+  modView.replaceChildren(
+    h("section", { class: "vane-sources", "aria-label": "Sources" }, ariaBlock, placeBlock),
+    moves,
+  );
+  paintModLive();
+}
+
 // ------------------------------------------------------------------------------------------------- paint and run
 
+// ---- own Play (as CALLIOPE's)
+
+/** This copy's id with the Studio's play owner ("vane", "vane#2"). */
+const MY_ID = host?.instance ?? (INSTANCE === 1 ? "vane" : `vane#${INSTANCE}`);
+const playOwner = host ? studioPlay() : null;
+/** Out of this run of the clock: another instrument's own Play, LUPA alone, or VANE's own Stop. */
+let sittingOut = false;
+/** Whether this run of the clock includes VANE: the Studio's Play or its own. */
+function startIncludes(): boolean {
+  if (!host || !playOwner) return true;
+  const owner = playOwner.owner();
+  return owner === null || owner === "studio" || owner === MY_ID;
+}
+/** VANE plays now (its Play reads Stop). */
+function playingNow(): boolean {
+  return transport().running && driver.playing && !sittingOut;
+}
+/** Come into a running clock on the next step, the lanes where they would be (never restarted). */
+function comeIn(): void {
+  sittingOut = false;
+  const t = transport();
+  if (!t.running || driver.playing) return;
+  driver.start(t.beatAt(Math.max(t.startTime ?? sharedNow(), sharedNow())), true);
+}
+function goOut(): void {
+  sittingOut = true;
+  if (driver.playing) driver.stop();
+}
+/** Stopped: start the Studio's clock with VANE alone. Running: come in (Play along) or go out (Stop). */
+function ownPlay(): void {
+  const t = transport();
+  if (t.running) {
+    if (playingNow()) {
+      goOut();
+      playOwner?.out?.(MY_ID);
+    } else comeIn();
+  } else {
+    playOwner?.claim(MY_ID);
+    sittingOut = false;
+    (clock as unknown as { play?(r: { at: number }): boolean } | null)?.play?.({ at: sharedNow() });
+  }
+  paintStatus();
+}
+playOwner?.member?.(MY_ID, () => playingNow());
+playOwner?.onAll(() => {
+  if (sittingOut || !driver.playing) comeIn();
+  paintStatus();
+});
+// A start decides again whether VANE is in (before the driver follows it).
+clock?.onChange((c) => {
+  if (c.kind === "start") sittingOut = !startIncludes();
+});
+
 function paintStatus(): void {
+  const t = transport();
+  const on = playingNow();
+  const lupaJams = t.running && playOwner?.owner() === "looper";
+  const canPlay = !!host && !!source && !!clock;
+  ownPlayButton.hidden = !canPlay;
+  const label = on ? "Stop" : t.running ? "Play along" : "Play";
+  const key = `${on}|${label}`;
+  if (ownPlayButton.dataset.key !== key) {
+    ownPlayButton.dataset.key = key;
+    ownPlayButton.dataset.on = String(on);
+    ownPlayButton.setAttribute("aria-pressed", String(on));
+    ownPlayButton.replaceChildren(
+      h("span", { class: on ? "vane-stop-mark" : "vane-play-mark", "aria-hidden": "true" }),
+      label,
+    );
+  }
   const l = lane(state.selected);
   const place = driver.place(l.id);
   const where = !host
     ? "Open VANE in the Studio to play it."
     : !source
       ? "This Studio is too old for VANE."
-      : transport().running
-        ? "Playing with the Studio."
-        : "Plays with the Studio's Play.";
+      : on
+        ? lupaJams
+          ? "In LUPA's loop."
+          : "Playing."
+        : t.running
+          ? lupaJams
+            ? "LUPA is looping. Play along to come in."
+            : "The Studio plays without VANE. Play along to come in."
+          : "Play plays VANE's lanes alone. The Studio's Play plays everything.";
   statusLine.textContent = `${where}  ${place ? `Lane ${state.lanes.indexOf(l) + 1} · step ${place.steps.toLocaleString()}` : ""}`;
 }
 function paint(): void {
-  paintWeave();
-  paintTable();
-  paintDetail();
+  for (const [v, b] of viewButtons) b.setAttribute("aria-current", v === view ? "page" : "false");
+  lanesView.hidden = view !== "lanes";
+  modView.hidden = view !== "mod";
+  addButton.hidden = view !== "lanes";
+  if (view === "lanes") {
+    paintWeave();
+    paintTable();
+    paintDetail();
+  } else paintMod();
   paintStatus();
   addButton.disabled = state.lanes.length >= MAX_LANES;
 }
 
 sync();
 paint();
-if (clock) followClock(clock, driver, sharedNow);
+if (clock) followClock(clock, driver, sharedNow, { include: () => !sittingOut });
 host?.onNotesTargets?.(() => {
   // A lane whose instrument left keeps its other settings; it plays nothing until one is picked.
   const ids = new Set(targets().map((t) => t.instance));
@@ -621,13 +1282,30 @@ host?.onNotesTargets?.(() => {
     if (l.target && !ids.has(l.target)) next = patchLane(next, l.id, { target: null });
   apply(next);
 });
-window.setInterval(() => driver.pump(), TICK_MS);
+window.setInterval(() => {
+  modTick();
+  driver.pump();
+}, TICK_MS);
+syncWants();
+host?.onSituationSources?.(() => {
+  wantsKey = "";
+  syncWants();
+  if (view === "mod") paintMod();
+});
+window.addEventListener("storage", (e) => {
+  if (e.key !== PLACE_KEY) return;
+  place = readPlace();
+  if (place.on) locate();
+  if (view === "mod") paintMod();
+});
+if (place.on) locate();
 let lastStatus = 0;
 const frame = (ts: number) => {
-  drawWeave();
+  if (view === "lanes") drawWeave();
   if (ts - lastStatus > 250) {
     lastStatus = ts;
     paintStatus();
+    if (view === "mod") paintModLive();
   }
   requestAnimationFrame(frame);
 };

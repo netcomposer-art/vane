@@ -13,6 +13,8 @@ export default defineConfig({
     alias: [
       { find: "@netcomposer/nc-clock", replacement: vendor("nc-clock/src/index.ts") },
       { find: "@netcomposer/nc-notes", replacement: vendor("nc-notes/src/index.ts") },
+      { find: "@netcomposer/nc-situation", replacement: vendor("nc-situation/src/index.ts") },
+      { find: "@netcomposer/meridian", replacement: vendor("meridian/meridian.ts") },
       { find: /^@netcomposer\/nc-ui$/, replacement: vendor("nc-ui/dist/nc-ui.min.js") },
     ],
   },
