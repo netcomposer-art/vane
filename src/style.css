@@ -937,3 +937,9 @@
 .vane-mod-src[data-off] {
   color: var(--nc-ui-text-sub);
 }
+.vane-lfo-list {
+  white-space: pre-line;
+  font-size: var(--nc-ui-font-size-2xs);
+  line-height: 1.8;
+  color: var(--nc-ui-text-sub);
+}

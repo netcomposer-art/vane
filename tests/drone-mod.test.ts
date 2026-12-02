@@ -155,3 +155,17 @@ describe("the driver reads a Drone's Mod on each slice", () => {
     expect(after.every((e) => e.note === 55 && e.velocity === 0.5)).toBe(true);
   });
 });
+
+describe("VANE's Modulation takes the Global LFOs", () => {
+  it("LFO rows move every slider; split from ARIA and Place so they are never smoothed", async () => {
+    const { offsets, opens, sanitizeMod, setAmount, DEFAULT_MOD } = await import("../src/mod");
+    expect(opens("lfo1", "shape")).toBe(true);
+    let m = setAmount(DEFAULT_MOD, "lfo1", "shape", 0.5);
+    m = setAmount(m, "energy", "gate", 1);
+    const v = { lfo1: 1, energy: 0.5 };
+    expect(offsets(m, v, "lfo")).toEqual({ shape: 0.25 });
+    expect(offsets(m, v, "situation")).toEqual({ gate: 0.25 });
+    expect(offsets(m, v)).toEqual({ shape: 0.25, gate: 0.25 });
+    expect(sanitizeMod(JSON.parse(JSON.stringify(m))).amounts.lfo1).toEqual({ shape: 0.5 });
+  });
+});
