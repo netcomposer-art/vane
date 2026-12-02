@@ -59,6 +59,7 @@ import {
   depthText,
   droneOpens,
   droneSourceName,
+  droneSourceShort,
   insertModKey,
   isLfo,
   lfoUses,
@@ -243,7 +244,7 @@ let globalLfos: GlobalLfos | null = (() => {
 host?.onGlobalLfos?.((next) => {
   globalLfos = next;
   for (const o of document.querySelectorAll<HTMLOptionElement>("option[data-lfo]"))
-    o.textContent = droneSourceName(o.value as DroneSource, globalLfos);
+    if (!o.selected) o.textContent = droneSourceName(o.value as DroneSource, globalLfos);
 });
 /** Shared time (s) as the Studio's AudioContext time, where the Global LFOs' Hz run. */
 function audioSeconds(at: number): number {
@@ -1266,6 +1267,7 @@ function withMod(
   for (const o of modSourceOptions(key, src)) {
     const opt = h("option", { value: o.value }, o.label);
     if (o.lfo) opt.dataset.lfo = "";
+    opt.dataset.full = o.label;
     if (o.group && (group as HTMLOptGroupElement | null)?.label !== o.group) {
       group = h("optgroup", { label: o.group });
       sel.append(group);
@@ -1273,10 +1275,31 @@ function withMod(
     (group ?? sel).append(opt);
   }
   sel.value = src;
+  sel.toggleAttribute("data-off", src === "off");
+  // Closed, the list shows the short name ("Global LFO 3"); open, each with its wave and rate.
+  const short = () => {
+    const o = sel.selectedOptions[0];
+    if (o) o.textContent = droneSourceShort(o.value as DroneSource);
+  };
+  const full = () => {
+    for (const o of sel.options)
+      o.textContent =
+        o.dataset.lfo !== undefined
+          ? droneSourceName(o.value as DroneSource, globalLfos)
+          : (o.dataset.full ?? o.textContent);
+  };
+  short();
+  sel.addEventListener("mousedown", full);
+  sel.addEventListener("focus", full);
+  sel.addEventListener("blur", short);
   sel.addEventListener("change", () => {
     const cur = lane(id);
     const pick = sel.value as DroneSource;
-    const fresh = !cur.mods[key] && key.startsWith("ins:") ? { base: base() } : {};
+    const fresh = {
+      ...(!cur.mods[key] && key.startsWith("ins:") ? { base: base() } : {}),
+      ...(!cur.mods[key] && key === "rate" ? { depth: 1 / 6 } : {}),
+      ...(!cur.mods[key] && key === "note" && opts.steps ? { depth: 2 / opts.steps } : {}),
+    };
     const was = cur.mods[key];
     setLane(id, { mods: setDroneMod(cur.mods, key, { src: pick, ...fresh }) });
     if (pick === "off" && was) restoreDrone({ ...cur, mods: { [key]: was } });
@@ -1304,10 +1327,7 @@ function withMod(
     "Depth",
     (line.depth + 1) / 2,
     3,
-    (v) => {
-      const cur = lane(id).mods[key];
-      return cur ? depthText(key, { ...cur, depth: snap(v * 2 - 1) }, opts.steps) : "—";
-    },
+    () => "",
     (v) => {
       const cur = lane(id);
       const d = snap(v * 2 - 1);

@@ -931,3 +931,9 @@
 .vane-mod-count {
   white-space: nowrap;
 }
+.vane-mod-depth-slider .nc-readout {
+  display: none;
+}
+.vane-mod-src[data-off] {
+  color: var(--nc-ui-text-sub);
+}
