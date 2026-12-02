@@ -864,3 +864,76 @@
     flex-wrap: wrap;
   }
 }
+
+/* ---- the Drone's Mod lines (drone-mod.ts): Source and Depth under a slider; a grey band and an Indigo tick on it */
+.vane-mod-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nc-ui-space-8);
+  min-width: 0;
+}
+.vane-mod-host {
+  position: relative;
+}
+.vane-mod-band {
+  position: absolute;
+  height: var(--nc-ui-space-6);
+  background: var(--nc-ui-color-div-2);
+  pointer-events: none;
+  z-index: 0;
+}
+.vane-mod-host .nc-range {
+  position: relative;
+  z-index: 1;
+}
+.vane-mod-tick {
+  position: absolute;
+  width: var(--nc-ui-space-2);
+  height: var(--nc-ui-space-14);
+  background: var(--vane-indigo);
+  pointer-events: none;
+  z-index: 2;
+}
+.vane-mod-band[hidden],
+.vane-mod-tick[hidden] {
+  display: none;
+}
+.vane-mod-line {
+  display: flex;
+  align-items: center;
+  gap: var(--nc-ui-space-12);
+  border-top: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+  padding-top: var(--nc-ui-space-8);
+  min-width: 0;
+}
+.vane-mod-label {
+  font-size: var(--nc-ui-font-size-3xs);
+  letter-spacing: var(--nc-ui-label-tracking);
+  text-transform: uppercase;
+  color: var(--nc-ui-text-sub);
+}
+.vane-mod-line .nc-select {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+.vane-mod-depth {
+  min-width: var(--nc-ui-space-44);
+  text-align: right;
+  font-size: var(--nc-ui-font-size-2xs);
+  color: var(--nc-ui-text-sub);
+}
+.vane-mod-show {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--nc-ui-space-12);
+}
+.vane-mod-count {
+  white-space: nowrap;
+}
+.vane-mod-depth-slider .nc-readout {
+  display: none;
+}
+.vane-mod-src[data-off] {
+  color: var(--nc-ui-text-sub);
+}

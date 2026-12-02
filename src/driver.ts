@@ -11,6 +11,7 @@
 import {
   ArpLane,
   type ArpLaneSettings,
+  type LaneStep,
   type NoteEvent,
   type NotesOffReason,
   seededRandom,
@@ -46,7 +47,15 @@ export interface LaneSpec {
   /** In the weave but not sent (the Catcher's "Sources: silent"): it plays on, for the Catcher only. */
   quiet?: boolean;
   settings: Partial<ArpLaneSettings>;
+  /**
+   * A Drone's Mod lines (drone-mod.ts): its settings and level at a beat. Read at the start of each slice of at most
+   * MOD_SLICE beats, so a modulated Rate, Note, Gate or Level lands on the next note, never mid-note.
+   */
+  modulate?: (beat: number) => { settings: Partial<ArpLaneSettings>; level: number };
 }
+
+/** A modulated lane is read at least this often (beats). */
+export const MOD_SLICE = 1 / 8;
 
 export interface DriverOptions {
   transport: () => TransportLike;
@@ -147,7 +156,16 @@ export class Driver {
     if (!(until > this.to)) return;
     const played: Sent[] = [];
     for (const { lane, spec } of this.lanes.values()) {
-      const steps = lane.steps(this.to, until);
+      const steps: (LaneStep & { level: number })[] = [];
+      if (spec.modulate) {
+        for (let b = this.to, guard = 0; b < until - 1e-9 && guard < 4096; guard++) {
+          const m = spec.modulate(b);
+          lane.set(m.settings);
+          const next = Math.min(until, b + MOD_SLICE);
+          for (const s of lane.steps(b, next)) steps.push({ ...s, level: m.level });
+          b = next;
+        }
+      } else for (const s of lane.steps(this.to, until)) steps.push({ ...s, level: spec.level });
       if (!spec.on) continue;
       const send = !!spec.target && !spec.quiet;
       const events: NoteEvent[] = [];
@@ -168,7 +186,7 @@ export class Driver {
         const gate = Math.max(0.1, Math.min(1, s.lengthBeats / span));
         events.push({
           note: s.midi,
-          velocity: Math.max(0, Math.min(1, s.velocity * spec.level)),
+          velocity: Math.max(0, Math.min(1, s.velocity * s.level)),
           startBeat: s.beat,
           lengthBeats: s.lengthBeats,
           role: "arp",
