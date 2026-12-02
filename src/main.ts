@@ -19,12 +19,22 @@ import {
   type ArpOrder,
   CHORD_CATEGORIES,
   CHORD_LIBRARY,
+  LANE_SHAPES,
   LANE_SHAPE_ORDERS,
 } from "@netcomposer/nc-notes";
 import { parseSituationMessage } from "@netcomposer/nc-situation";
 import { createSlider } from "@netcomposer/nc-ui";
+import {
+  CHORD_KINDS,
+  type Catch,
+  Catcher,
+  STRICT_TEXT,
+  rarityText,
+  strictness,
+  windowText,
+} from "./catcher";
 import { type ClockLike, followClock } from "./clock-follow";
-import { Driver, type LaneSpec, TICK_MS, type TransportLike } from "./driver";
+import { Driver, type LaneSpec, type Sent, TICK_MS, type TransportLike } from "./driver";
 import { Keys, type PlayedLike } from "./keys";
 import {
   ARIA_SOURCES,
@@ -67,6 +77,8 @@ import {
   clearLane,
   defaultState,
   gainFromFader,
+  harvestSettings,
+  holdBars,
   laneLabel,
   laneSettings,
   levelText,
@@ -174,6 +186,7 @@ const driver = new Driver({
     off: (reason, atBeat) => source?.off(reason, atBeat),
     restart: () => source?.restart(),
   },
+  onSteps: (played, until) => catchFrom(played, until),
 });
 
 /** The Studio's instances a lane can play (not VANE itself, not layer-only ones). */
@@ -209,8 +222,18 @@ function syncDriver(): void {
       target: l.target,
       on: heard.has(l.id),
       level: gainFromFader(l.level),
+      quiet: state.catcher.silent,
       settings: laneSettings(playing, keys.notes(l.keysFrom, l.hold)),
     };
+  });
+  // The Harvest arp: lane 0, never in the weave, playing the latest catch (catchFrom).
+  const hv = state.catcher.harvest;
+  specs.push({
+    id: HARVEST_ID,
+    target: hv.target,
+    on: hv.on,
+    level: gainFromFader(hv.level),
+    settings: harvestSettings(hv, harvestNotes),
   });
   driver.setLanes(specs);
 }
@@ -234,12 +257,47 @@ function paintHeld(): void {
 function targetName(instance: string): string {
   return targets().find((t) => t.instance === instance)?.name ?? instance;
 }
+// ---- the Catcher and the Harvest arp
+
+/** The Harvest's lane id in the driver (lanes are 1 and up). */
+const HARVEST_ID = 0;
+const catcher = new Catcher();
+/** What the Harvest plays now (the latest catch's notes) and until when (its catch + Hold bars). */
+let harvestNotes: number[] = [];
+let harvestUntil = Number.NEGATIVE_INFINITY;
+let lastUntil = Number.NEGATIVE_INFINITY;
+let catchesSeen = 0;
+/** After each pump: the Catcher hears what the lanes played; a catch goes to the Harvest. */
+function catchFrom(played: readonly Sent[], until: number): void {
+  // Play from elsewhere: start listening afresh.
+  const first = played.reduce((m, p) => Math.min(m, p.beat), until);
+  if (until < lastUntil - 1e-6 || first < lastUntil - 4) catcher.reset(first);
+  lastUntil = until;
+  catcher.feed(played.filter((p) => p.lane !== HARVEST_ID));
+  const found = catcher.scan(until, state.catcher);
+  let change = false;
+  const latest = found.at(-1);
+  if (latest) {
+    harvestNotes = latest.notes;
+    harvestUntil = latest.beat + holdBars(state.catcher.hold) * 4;
+    change = true;
+  } else if (harvestNotes.length && until > harvestUntil) {
+    harvestNotes = [];
+    change = true;
+  }
+  if (change) syncDriver();
+}
+
 /** Live slider offsets per lane (smoothed toward the modulation's target). */
 const live = new Map<number, Partial<Record<SliderKey, number>>>();
 /** Tell the bus which instruments VANE plays, and the driver what each lane is. */
 function sync(): void {
   syncDriver();
-  const want = new Set(state.lanes.map((l) => l.target).filter((t): t is string => !!t));
+  const want = new Set(
+    [...state.lanes.map((l) => l.target), state.catcher.harvest.target].filter(
+      (t): t is string => !!t,
+    ),
+  );
   for (const t of want) if (!routed.has(t)) source?.setTarget(t, { role: "chord", on: true });
   for (const t of routed) if (!want.has(t)) source?.removeTarget(t);
   routed = want;
@@ -260,13 +318,22 @@ if (host && state.lanes.length === 1 && !state.lanes[0].target) {
   const t = defaultTarget();
   if (t) state = patchLane(state, state.lanes[0].id, { target: t });
 }
+// The Harvest plays the Synth until another instrument is chosen.
+if (host && !state.catcher.harvest.target) {
+  const t = defaultTarget();
+  if (t)
+    state = {
+      ...state,
+      catcher: { ...state.catcher, harvest: { ...state.catcher.harvest, target: t } },
+    };
+}
 
 // ------------------------------------------------------------------------------------------------- page
 
 const app = document.getElementById("app") as HTMLElement;
 app.classList.add("nc", "nc-page");
 
-type View = "lanes" | "mod";
+type View = "lanes" | "catch" | "mod";
 let view: View = "lanes";
 const viewButtons = new Map<View, HTMLButtonElement>();
 function viewButton(v: View, label: string): HTMLButtonElement {
@@ -314,6 +381,7 @@ const header = h(
       "nav",
       { class: "vane-views", "aria-label": "Views" },
       viewButton("lanes", "Lanes"),
+      viewButton("catch", "Catcher"),
       viewButton("mod", "Modulation"),
     ),
     addButton,
@@ -340,9 +408,10 @@ const footer = h(
 );
 const lanesView = h("div", { class: "vane-lanes-view" }, weave, table, detail);
 const modView = h("div", { class: "vane-mod" });
+const catchView = h("div", { class: "vane-catcher" });
 app.append(
   header,
-  h("main", { class: "nc-page-body vane-body" }, transportRow, lanesView, modView),
+  h("main", { class: "nc-page-body vane-body" }, transportRow, lanesView, catchView, modView),
   footer,
 );
 
@@ -831,6 +900,349 @@ function drawWeave(): void {
       g.fillStyle = c.ink;
       g.fillRect(Math.round(x(now)), 0, 1, hgt);
     }
+  }
+}
+
+// ------------------------------------------------------------------------------------------------- the Catcher view
+
+const ROLL_BEATS = 8;
+function setCatcher(patch: Partial<VaneState["catcher"]>, rebuild = true): void {
+  apply({ ...state, catcher: { ...state.catcher, ...patch } }, false);
+  if (rebuild) paintCatch();
+}
+const setHarvest = (patch: Partial<VaneState["catcher"]["harvest"]>, rebuild = true) =>
+  setCatcher({ harvest: { ...state.catcher.harvest, ...patch } }, rebuild);
+
+let roll: HTMLCanvasElement | null = null;
+let catchList: HTMLElement | null = null;
+let rateLine: HTMLElement | null = null;
+let nowPlaying: HTMLElement | null = null;
+
+/** A Catcher or Harvest slider: the kit slider, a ramp step as its fill (as a lane's). */
+function catchSlider(
+  id: string,
+  label: string,
+  value: number,
+  index: number,
+  format: (v: number) => string,
+  onInput: (v: number) => void,
+): HTMLElement {
+  const sl = createSlider({
+    id,
+    label,
+    min: 0,
+    max: 1,
+    step: 0.001,
+    value,
+    format,
+    onInput: (v) => {
+      paintFill(sl.el, v);
+      onInput(v);
+    },
+  });
+  sl.el.classList.add("vane-slider", "vane-catch-slider");
+  sl.el.style.setProperty("--vane-ramp", `var(--nc-ui-slider-ramp-${index + 1})`);
+  paintFill(sl.el, value);
+  return sl.el;
+}
+function quietToggle(
+  label: string,
+  on: boolean,
+  id: string,
+  onClick: () => void,
+  title?: string,
+): HTMLButtonElement {
+  const b = h(
+    "button",
+    {
+      class: "vane-text-btn vane-hold",
+      type: "button",
+      "aria-pressed": String(on),
+      "data-vane": id,
+    },
+    label,
+  );
+  if (title) b.title = title;
+  b.addEventListener("click", onClick);
+  return b;
+}
+const lanesText = (c: Catch) =>
+  c.lanes
+    .map((id) => {
+      const l = state.lanes.find((x) => x.id === id);
+      return l ? laneLabel(state, l) : `Lane ${id}`;
+    })
+    .join(" · ");
+function barBeat(b: number): string {
+  const bar = Math.floor(b / 4) + 1;
+  const beat = Math.floor(b - (bar - 1) * 4) + 1;
+  return `${bar}.${beat}`;
+}
+
+function paintCatch(): void {
+  const cs = state.catcher;
+  const hv = cs.harvest;
+  const list = targets();
+  roll = h("canvas", {
+    class: "vane-roll",
+    "aria-label": "What the lanes play together, the last two bars",
+  });
+  catchList = h("ol", { class: "vane-catches", "aria-label": "Catches" });
+  rateLine = h("p", { class: "vane-note" });
+  nowPlaying = h("span", { class: "vane-mono" });
+
+  const listen = h(
+    "section",
+    { class: "vane-src", "aria-label": "What to listen for" },
+    sourceHead(
+      "Catcher · what to listen for",
+      quietToggle(
+        cs.silent ? "Sources silent" : "Sources heard",
+        cs.silent,
+        "silent",
+        () => setCatcher({ silent: !cs.silent }),
+        "Silent: the lanes play for the Catcher only, so you hear only the catches",
+      ),
+    ),
+    h(
+      "div",
+      { class: "vane-kinds" },
+      h("span", { class: "vane-kinds-label" }, "Chords"),
+      ...CHORD_KINDS.map((k) =>
+        quietToggle(k.label, cs.kinds[k.id], `kind-${k.id}`, () =>
+          setCatcher({ kinds: { ...cs.kinds, [k.id]: !cs.kinds[k.id] } }),
+        ),
+      ),
+    ),
+    h(
+      "div",
+      { class: "vane-catch-sliders" },
+      catchSlider(
+        "catch-window",
+        "Window",
+        cs.window,
+        0,
+        (v) => `${windowText(v)} together`,
+        (v) => setCatcher({ window: v }, false),
+      ),
+      catchSlider(
+        "catch-strict",
+        "Strict",
+        cs.strict,
+        2,
+        (v) => STRICT_TEXT[strictness(v)],
+        (v) => setCatcher({ strict: v }, false),
+      ),
+      catchSlider("catch-rarity", "Rarity", cs.rarity, 4, rarityText, (v) =>
+        setCatcher({ rarity: v }, false),
+      ),
+      catchSlider(
+        "catch-hold",
+        "Hold",
+        cs.hold,
+        6,
+        (v) => `≤ ${holdBars(v)} bar${holdBars(v) === 1 ? "" : "s"}`,
+        (v) => setCatcher({ hold: v }, false),
+      ),
+    ),
+    rateLine,
+  );
+
+  const plays = select(
+    "vane-harvest-plays",
+    "Harvest plays",
+    [
+      { value: "", label: "Nothing" },
+      ...list.filter((t) => t.takesNotes).map((t) => ({ value: t.instance, label: t.name })),
+    ],
+    hv.target ?? "",
+    (v) => setHarvest({ target: v || null }),
+  );
+  const rate = select(
+    "vane-harvest-rate",
+    "Harvest rate",
+    LANE_RATES.map((r) => ({ value: String(r.value), label: r.short })),
+    String(hv.interval),
+    (v) => setHarvest({ interval: Number(v) }, false),
+  );
+  const harvest = h(
+    "section",
+    { class: "vane-src", "aria-label": "Harvest" },
+    sourceHead(
+      "Harvest arp",
+      quietToggle(hv.on ? "On" : "Off", hv.on, "harvest", () => setHarvest({ on: !hv.on })),
+    ),
+    h(
+      "p",
+      { class: "vane-note" },
+      "Arpeggiates the latest catch until the next one, for at most the Hold.",
+    ),
+    h(
+      "div",
+      { class: "vane-harvest-row" },
+      h("label", { class: "vane-inline" }, "Plays", plays),
+      h("label", { class: "vane-inline" }, "Rate", rate),
+    ),
+    h(
+      "div",
+      { class: "vane-catch-sliders" },
+      catchSlider(
+        "harvest-shape",
+        "Shape",
+        hv.shape,
+        0,
+        (v) => shapeReadout({ ...state.lanes[0], shapes: [...LANE_SHAPES] }, v),
+        (v) => setHarvest({ shape: v }, false),
+      ),
+      catchSlider(
+        "harvest-range",
+        "Range",
+        hv.range,
+        2,
+        (v) => `${(1 + v * 3).toFixed(1)} oct`,
+        (v) => setHarvest({ range: v }, false),
+      ),
+      catchSlider(
+        "harvest-gate",
+        "Gate",
+        hv.gate,
+        4,
+        (v) => `${Math.round(10 + v * 90)}%`,
+        (v) => setHarvest({ gate: v }, false),
+      ),
+      catchSlider("harvest-level", "Level", hv.level, 6, levelText, (v) =>
+        setHarvest({ level: v }, false),
+      ),
+    ),
+    h("p", { class: "vane-now" }, "Now ", nowPlaying),
+  );
+
+  catchView.replaceChildren(
+    h(
+      "section",
+      { class: "vane-together", "aria-label": "What they play together" },
+      h(
+        "div",
+        { class: "vane-moves-head" },
+        h("span", { class: "vane-label" }, "What they play together · last 2 bars"),
+        h("span", { class: "vane-sub" }, "Caught notes ringed; each catch named where it landed."),
+      ),
+      h("div", { class: "vane-together-body" }, roll, catchList),
+    ),
+    h("div", { class: "vane-catch-cols" }, listen, harvest),
+  );
+  catchesSeen = -1;
+  paintCatchLive();
+}
+
+/** The list of catches, the catch rate and what the Harvest plays (4 times a second). */
+function paintCatchLive(): void {
+  if (!catchList || !rateLine || !nowPlaying) return;
+  const all = catcher.catches;
+  if (all.length !== catchesSeen) {
+    catchesSeen = all.length;
+    const last = all.slice(-8).reverse();
+    catchList.replaceChildren(
+      ...(last.length
+        ? last.map((c, i) =>
+            h(
+              "li",
+              { class: "vane-catch", "data-latest": String(i === 0) },
+              h("span", { class: "vane-catch-name" }, c.name),
+              h("span", { class: "vane-mono" }, barBeat(c.beat)),
+              h("span", { class: "vane-sub" }, lanesText(c)),
+            ),
+          )
+        : [
+            h(
+              "li",
+              { class: "vane-sub" },
+              state.lanes.length < 2
+                ? "Add a second lane: catches come where lines cross."
+                : "Listening…",
+            ),
+          ]),
+    );
+  }
+  const t = transport();
+  const now = t.running ? t.beatAt(sharedNow()) : driver.sentTo;
+  const r = catcher.rate(now, 32);
+  rateLine.textContent = !t.running
+    ? "Catch rate shows while playing."
+    : `Catch rate about ${r < 0.1 ? r.toFixed(2) : r.toFixed(1)} per bar · last 32 bars${r > 2 ? " · busy: raise Rarity or Strict" : r < 0.05 && now > 32 ? " · rare: lower Strict or widen the Window" : ""}`;
+  const latest = all.at(-1);
+  const hv = state.catcher.harvest;
+  nowPlaying.textContent = !hv.on
+    ? "off"
+    : !harvestNotes.length || !latest
+      ? "waiting for a catch"
+      : `${latest.name} · ${LANE_RATES.find((x) => x.value === hv.interval)?.short ?? ""}${hv.target ? ` · on ${targetName(hv.target)}` : " · choose an instrument"}`;
+}
+
+/** The roll: every lane's notes (a grey each), caught notes ringed in Indigo, each catch named. */
+function drawCatch(): void {
+  const cv = roll;
+  if (!cv) return;
+  if (!colors) readColors();
+  const c = colors!;
+  const w = cv.clientWidth;
+  const hgt = cv.clientHeight;
+  if (!w || !hgt) return;
+  const dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(w * dpr)) cv.width = Math.round(w * dpr);
+  if (cv.height !== Math.round(hgt * dpr)) cv.height = Math.round(hgt * dpr);
+  const g = cv.getContext("2d");
+  if (!g) return;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, hgt);
+  const t = transport();
+  const now = t.running ? t.beatAt(sharedNow()) : driver.sentTo;
+  const from = now - ROLL_BEATS;
+  const x = (b: number) => ((b - from) / ROLL_BEATS) * w;
+  const top = 18;
+  g.fillStyle = c.div;
+  for (let b = Math.ceil(from); b <= now; b++) g.fillRect(Math.round(x(b)), top, 1, hgt - top);
+  const notes = driver.sent.filter(
+    (s) => s.lane !== HARVEST_ID && s.beat + s.length > from && s.beat <= now,
+  );
+  const catches = catcher.catches.filter((k) => k.beat >= from - 0.5 && k.beat <= now);
+  if (notes.length) {
+    const lo = Math.min(...notes.map((s) => s.note)) - 1;
+    const hi = Math.max(...notes.map((s) => s.note)) + 1;
+    const y = (n: number) => top + (hgt - top - 6) * (1 - (n - lo) / Math.max(1, hi - lo));
+    const order = state.lanes.map((l) => l.id);
+    const shade = [c.ink, c.sub, c.sub, c.div];
+    for (const s of notes) {
+      const i = Math.max(0, order.indexOf(s.lane));
+      g.fillStyle = shade[i] ?? c.sub;
+      g.globalAlpha = i === 2 ? 0.6 : 1;
+      g.fillRect(x(s.beat), y(s.note) - 2, Math.max(2, (s.length / ROLL_BEATS) * w - 1), 4);
+      g.globalAlpha = 1;
+      const caught = catches.some(
+        (k) =>
+          k.lanes.includes(s.lane) &&
+          k.notes.includes(s.note) &&
+          s.beat <= k.beat + 0.5 &&
+          s.beat + s.length > k.beat,
+      );
+      if (caught) {
+        g.strokeStyle = c.vane;
+        g.lineWidth = 1.5;
+        g.strokeRect(
+          x(s.beat) - 1.5,
+          y(s.note) - 3.5,
+          Math.max(2, (s.length / ROLL_BEATS) * w - 1) + 3,
+          7,
+        );
+      }
+    }
+  }
+  g.font = `500 11px ${getComputedStyle(app).getPropertyValue("--nc-ui-font-ui") || "sans-serif"}`;
+  g.textBaseline = "top";
+  for (const k of catches) {
+    g.fillStyle = c.vane;
+    g.fillRect(Math.round(x(k.beat)), top - 4, 1, hgt - top + 4);
+    g.fillText(k.name, x(k.beat) + 4, 0);
   }
 }
 
@@ -1427,12 +1839,14 @@ function paint(): void {
   for (const [v, b] of viewButtons) b.setAttribute("aria-current", v === view ? "page" : "false");
   lanesView.hidden = view !== "lanes";
   modView.hidden = view !== "mod";
+  catchView.hidden = view !== "catch";
   addButton.hidden = view !== "lanes";
   if (view === "lanes") {
     paintWeave();
     paintTable();
     paintDetail();
-  } else paintMod();
+  } else if (view === "catch") paintCatch();
+  else paintMod();
   paintStatus();
   addButton.disabled = state.lanes.length >= MAX_LANES;
 }
@@ -1476,10 +1890,12 @@ if (place.on) locate();
 let lastStatus = 0;
 const frame = (ts: number) => {
   if (view === "lanes") drawWeave();
+  else if (view === "catch") drawCatch();
   if (ts - lastStatus > 250) {
     lastStatus = ts;
     paintStatus();
     if (view === "mod") paintModLive();
+    else if (view === "catch") paintCatchLive();
   }
   requestAnimationFrame(frame);
 };
