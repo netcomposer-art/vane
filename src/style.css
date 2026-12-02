@@ -570,6 +570,39 @@
   color: var(--vane-indigo);
 }
 
+.vane-drone-key .vane-text-btn {
+  align-self: flex-start;
+}
+.vane-insert {
+  padding-top: var(--nc-ui-space-16);
+}
+.vane-insert-name {
+  font-size: var(--nc-ui-font-size-sm);
+  color: var(--nc-ui-text);
+}
+.vane-insert-dials {
+  grid-column: 2 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: var(--nc-ui-space-40);
+  row-gap: var(--nc-ui-space-16);
+}
+.vane-insert-opt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nc-ui-space-6);
+  min-width: 0;
+}
+.vane-insert-label {
+  font-size: var(--nc-ui-font-size-3xs);
+  letter-spacing: var(--nc-ui-label-tracking);
+  text-transform: uppercase;
+  color: var(--nc-ui-text);
+}
+.vane-insert-opt .nc-select {
+  width: 100%;
+}
+
 /* ---------------------------------------------------------------- modulation */
 .vane-mod {
   display: grid;
@@ -816,8 +849,12 @@
     grid-template-columns: minmax(0, 1fr);
     row-gap: var(--nc-ui-space-16);
   }
-  .vane-drone-sum {
+  .vane-drone-sum,
+  .vane-insert-dials {
     grid-column: 1 / -1;
+  }
+  .vane-insert-dials {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .vane-catch-sliders {
     grid-template-columns: repeat(2, minmax(0, 1fr));

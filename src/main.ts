@@ -47,6 +47,7 @@ import {
   rateText,
   sendText,
 } from "./drone";
+import { chainShape, dialToSlider, sliderToDial } from "./inserts";
 import { Keys, type PlayedLike } from "./keys";
 import {
   ARIA_SOURCES,
@@ -104,7 +105,14 @@ import {
   rotateStep,
   sanitizeState,
 } from "./state";
-import { type StudioNotesTarget, studioHost, studioInstance, studioPlay } from "./studio-host";
+import {
+  type StudioInsert,
+  type StudioInsertDial,
+  type StudioNotesTarget,
+  studioHost,
+  studioInstance,
+  studioPlay,
+} from "./studio-host";
 import "./style.css";
 
 const INSTANCE = studioInstance();
@@ -1202,8 +1210,181 @@ function paintDronePanel(l: LaneState): void {
       delay,
       h("div", {}),
     ),
+    ...insertsSection(l),
   );
 }
+
+// ---- the Drone's Inserts (Peter, 2026-12-02: "make all the Hack params available in the Drone control portal")
+
+/** Which Inserts show their More dials (by lane and Insert). */
+const insertsMore = new Set<string>();
+/** The chain shape the panel was drawn with, and the readouts by `ref|key`, for updates in place. */
+let insertsDrawn = "";
+const insertReadouts = new Map<
+  string,
+  { slider: HTMLElement | null; select: HTMLSelectElement | null; dial: StudioInsertDial }
+>();
+let insertDragging: string | null = null;
+
+function insertsOf(l: LaneState): StudioInsert[] | null {
+  if (!l.target || !host?.mixInserts) return null;
+  try {
+    return host.mixInserts(l.target);
+  } catch {
+    return null;
+  }
+}
+
+function insertsSection(l: LaneState): HTMLElement[] {
+  insertReadouts.clear();
+  if (!host?.mixInserts) return [];
+  const list = insertsOf(l);
+  insertsDrawn = chainShape(list);
+  const target = l.target ? targetName(l.target) : null;
+  const head = h(
+    "div",
+    { class: "vane-drone-key" },
+    h("span", { class: "vane-label vane-sub" }, "Inserts"),
+    h(
+      "p",
+      { class: "vane-note" },
+      !target
+        ? "Choose an instrument for the Drone."
+        : list?.length
+          ? `${target}'s Hacks in the Mix, every dial. A move here is a move on its strip.`
+          : `None on ${target} yet. Add Hacks from its Inserts in the Mix; they appear here.`,
+    ),
+  );
+  if (!l.target || !list?.length)
+    return [
+      h(
+        "div",
+        { class: "vane-drone-grid vane-drone-rule" },
+        head,
+        h("div", {}),
+        h("div", {}),
+        h("div", {}),
+      ),
+    ];
+  return [
+    h("div", { class: "vane-drone-grid vane-drone-rule vane-inserts-head" }, head),
+    ...list.map((ins, n) => insertBlock(l, ins, n)),
+  ];
+}
+
+function insertBlock(l: LaneState, ins: StudioInsert, n: number): HTMLElement {
+  const moreKey = `${l.id}|${ins.ref}`;
+  const more = ins.dials.filter((d) => d.more);
+  const open = insertsMore.has(moreKey);
+  const shown = ins.dials.filter((d) => !d.more || open);
+  const toggle = more.length
+    ? quietToggle(open ? "Less" : `More (${more.length})`, open, `insert-more-${n}`, () => {
+        if (open) insertsMore.delete(moreKey);
+        else insertsMore.add(moreKey);
+        paintDetail();
+      })
+    : null;
+  return h(
+    "div",
+    { class: "vane-drone-grid vane-insert", "data-insert": ins.type },
+    h(
+      "div",
+      { class: "vane-drone-key" },
+      h(
+        "span",
+        { class: "vane-insert-name" },
+        h("span", { class: "vane-mono vane-sub" }, String(n + 1).padStart(2, "0")),
+        " ",
+        ins.label,
+      ),
+      ...(ins.bypass ? [h("span", { class: "vane-sub" }, "Bypassed on its strip")] : []),
+      ...(toggle ? [toggle] : []),
+    ),
+    h("div", { class: "vane-insert-dials" }, ...shown.map((d, i) => insertDial(l, ins, d, i))),
+  );
+}
+
+function insertDial(l: LaneState, ins: StudioInsert, d: StudioInsertDial, i: number): HTMLElement {
+  const key = `${ins.ref}|${d.key}`;
+  const send = (value: number) => {
+    if (!l.target) return null;
+    try {
+      return host?.setMixInsert?.(l.target, ins.ref, d.key, value) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  if (d.options?.length) {
+    const sel = select(
+      "vane-insert-option",
+      d.label,
+      d.options.map((o) => ({ value: String(o.value), label: o.label })),
+      String(d.value),
+      (v) => {
+        send(Number(v));
+      },
+    ) as HTMLSelectElement;
+    insertReadouts.set(key, { slider: null, select: sel, dial: d });
+    return h(
+      "label",
+      { class: "vane-insert-opt" },
+      h("span", { class: "vane-insert-label" }, d.label),
+      sel,
+    );
+  }
+  let text = d.text;
+  const el = catchSlider(
+    `ins-${l.id}-${ins.ref}-${d.key}`,
+    d.label,
+    dialToSlider(d, d.value),
+    (i % 7) as number,
+    () => text,
+    (p) => {
+      insertDragging = key;
+      const got = send(sliderToDial(d, p));
+      if (got) text = got.text;
+      const out = el.querySelector(".nc-readout");
+      if (out) out.textContent = text;
+      window.clearTimeout(dragTimer);
+      dragTimer = window.setTimeout(() => {
+        insertDragging = null;
+      }, 400);
+    },
+  );
+  insertReadouts.set(key, { slider: el, select: null, dial: d });
+  return el;
+}
+let dragTimer = 0;
+
+/** An Insert changed in the Studio: redraw if the chain changed shape, else move the dials to their new values. */
+function insertsMoved(instance: string): void {
+  if (view !== "lanes") return;
+  const l = state.lanes.find((x) => x.id === state.selected);
+  if (!l || l.kind !== "drone" || l.target !== instance) return;
+  const list = insertsOf(l);
+  if (chainShape(list) !== insertsDrawn) {
+    paintDetail();
+    return;
+  }
+  for (const ins of list ?? [])
+    for (const d of ins.dials) {
+      const key = `${ins.ref}|${d.key}`;
+      const r = insertReadouts.get(key);
+      if (!r || key === insertDragging) continue;
+      if (r.select) {
+        if (r.select.value !== String(d.value)) r.select.value = String(d.value);
+        continue;
+      }
+      if (!r.slider || r.dial.value === d.value) continue;
+      r.dial.value = d.value;
+      const input = r.slider.querySelector<HTMLInputElement>("input[type=range]");
+      if (input) input.value = String(dialToSlider(d, d.value));
+      paintFill(r.slider, dialToSlider(d, d.value));
+      const out = r.slider.querySelector(".nc-readout");
+      if (out) out.textContent = d.text;
+    }
+}
+host?.onMixInserts?.((instance) => insertsMoved(instance));
 
 // ------------------------------------------------------------------------------------------------- the weave
 
