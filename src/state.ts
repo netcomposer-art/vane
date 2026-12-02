@@ -13,6 +13,7 @@ import {
  * VANE's state: up to four lanes, each an nc-notes ArpLane plus where its notes come from and which instrument plays
  * it. Pure. Old saves always load (sanitizeState fills and clamps).
  */
+import { CHORD_KINDS, type CatcherSettings, DEFAULT_CATCHER } from "./catcher";
 import { DEFAULT_MOD, type ModState, sanitizeMod } from "./mod";
 
 export const STORAGE_BASE = "netcomposer.vane.state.v1";
@@ -107,6 +108,97 @@ export interface VaneState {
   selected: number;
   /** Modulation: ARIA and Place move the sliders around where they are set (mod.ts). */
   mod: ModState;
+  /** The Catcher and its Harvest arp (catcher.ts). */
+  catcher: CatcherState;
+}
+
+/** The Harvest arp: plays the latest catch on an instrument of its own (Peter: "selectable"). */
+export interface HarvestState {
+  on: boolean;
+  target: string | null;
+  interval: number;
+  /** 0–1, as a lane's (Shape over the four orders; Range 1–4 octaves; Gate 10–100 %). */
+  shape: number;
+  range: number;
+  gate: number;
+  /** A fader, as a lane's Level (dB). */
+  level: number;
+}
+export interface CatcherState extends CatcherSettings {
+  /** 0–1: the Harvest plays a catch until the next one, for at most 1–8 bars. */
+  hold: number;
+  /** Silent: the lanes play for the Catcher only, so only the catches are heard. */
+  silent: boolean;
+  harvest: HarvestState;
+}
+export const DEFAULT_HARVEST: HarvestState = {
+  on: true,
+  target: null,
+  interval: 8,
+  shape: 1 / 3,
+  range: 0,
+  gate: 0.65,
+  level: 0.9,
+};
+export const DEFAULT_CATCHER_STATE: CatcherState = {
+  ...DEFAULT_CATCHER,
+  hold: 3 / 7,
+  silent: false,
+  harvest: DEFAULT_HARVEST,
+};
+export const holdBars = (h: number) => 1 + Math.round(Math.max(0, Math.min(1, h)) * 7);
+
+export function sanitizeCatcher(raw: unknown): CatcherState {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const d = DEFAULT_CATCHER_STATE;
+  const k = (r.kinds && typeof r.kinds === "object" ? r.kinds : {}) as Record<string, unknown>;
+  const hv = (r.harvest && typeof r.harvest === "object" ? r.harvest : {}) as Record<
+    string,
+    unknown
+  >;
+  const kinds = { ...d.kinds };
+  for (const { id } of CHORD_KINDS) if (typeof k[id] === "boolean") kinds[id] = k[id] as boolean;
+  const dh = DEFAULT_HARVEST;
+  return {
+    kinds,
+    window: num(r.window, 0, 1, d.window),
+    strict: num(r.strict, 0, 1, d.strict),
+    rarity: num(r.rarity, 0, 1, d.rarity),
+    hold: num(r.hold, 0, 1, d.hold),
+    silent: r.silent === true,
+    harvest: {
+      on: hv.on !== false,
+      target: typeof hv.target === "string" && hv.target ? hv.target.slice(0, 64) : null,
+      interval:
+        LANE_RATES.find((x) => Math.abs(x.value - Number(hv.interval)) < 1e-6)?.value ??
+        dh.interval,
+      shape: num(hv.shape, 0, 1, dh.shape),
+      range: num(hv.range, 0, 1, dh.range),
+      gate: num(hv.gate, 0, 1, dh.gate),
+      level: num(hv.level, 0, 1, dh.level),
+    },
+  };
+}
+
+/** What the Harvest's ArpLane reads: the catch's notes, played as a lane would. */
+export function harvestSettings(
+  h: HarvestState,
+  notes: readonly number[],
+): Partial<ArpLaneSettings> {
+  return {
+    notes: [...notes],
+    interval: h.interval,
+    shape: h.shape,
+    shapes: [...LANE_SHAPES],
+    density: 1,
+    range: 1 + h.range * 3,
+    rotate: 0,
+    gate: 10 + h.gate * 90,
+    velocity: 0.75,
+    accent: 0.25,
+    barBeats: 4,
+    beatUnit: 4,
+  };
 }
 
 export { SLIDERS, type SliderKey } from "./sliders";
@@ -141,7 +233,14 @@ export function defaultLane(id: number, target: string | null = null): LaneState
 }
 
 export function defaultState(): VaneState {
-  return { v: 1, taper: "db", lanes: [defaultLane(1)], selected: 1, mod: DEFAULT_MOD };
+  return {
+    v: 1,
+    taper: "db",
+    lanes: [defaultLane(1)],
+    selected: 1,
+    mod: DEFAULT_MOD,
+    catcher: DEFAULT_CATCHER_STATE,
+  };
 }
 
 const num = (v: unknown, lo: number, hi: number, d: number) =>
@@ -198,7 +297,14 @@ export function sanitizeState(raw: unknown): VaneState {
   // A save from before the dB Level: its Level was an amplitude; keep the same loudness.
   if (r.taper !== "db") for (const l of lanes) l.level = faderFromGain(l.level);
   const selected = lanes.some((l) => l.id === r.selected) ? (r.selected as number) : lanes[0].id;
-  return { v: 1, taper: "db", lanes, selected, mod: sanitizeMod(r.mod) };
+  return {
+    v: 1,
+    taper: "db",
+    lanes,
+    selected,
+    mod: sanitizeMod(r.mod),
+    catcher: sanitizeCatcher(r.catcher),
+  };
 }
 
 export const NAME_MAX = 24;

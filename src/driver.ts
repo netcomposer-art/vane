@@ -43,6 +43,8 @@ export interface LaneSpec {
   on: boolean;
   /** 0–1, multiplies each note's velocity. */
   level: number;
+  /** In the weave but not sent (the Catcher's "Sources: silent"): it plays on, for the Catcher only. */
+  quiet?: boolean;
   settings: Partial<ArpLaneSettings>;
 }
 
@@ -54,6 +56,8 @@ export interface DriverOptions {
   aheadSec?: number;
   /** A lane's random seed (default: its id, so a lane repeats as it did). */
   seed?: (id: number) => number;
+  /** After each pump: what every lane in the weave played in it (sent or quiet), and the beat it reached. */
+  onSteps?: (played: readonly Sent[], until: number) => void;
 }
 
 interface Live {
@@ -68,6 +72,8 @@ export interface Sent {
   length: number;
   note: number;
   downbeat: boolean;
+  /** Not sent (Sources: silent). */
+  quiet?: boolean;
 }
 
 export class Driver {
@@ -139,12 +145,25 @@ export class Driver {
     if (!t.running) return;
     const until = t.beatAt(this.o.now() + this.ahead);
     if (!(until > this.to)) return;
+    const played: Sent[] = [];
     for (const { lane, spec } of this.lanes.values()) {
       const steps = lane.steps(this.to, until);
-      if (!spec.on || !spec.target) continue;
+      if (!spec.on) continue;
+      const send = !!spec.target && !spec.quiet;
       const events: NoteEvent[] = [];
       for (const s of steps) {
         if (s.midi === null) continue;
+        const one: Sent = {
+          lane: spec.id,
+          beat: s.beat,
+          length: s.lengthBeats,
+          note: s.midi,
+          downbeat: s.downbeat,
+          ...(send ? {} : { quiet: true }),
+        };
+        this.sent.push(one);
+        played.push(one);
+        if (!send) continue;
         const span = lane.stepBeats;
         const gate = Math.max(0.1, Math.min(1, s.lengthBeats / span));
         events.push({
@@ -159,20 +178,14 @@ export class Driver {
           hit: ++this.hit,
           root: s.midi,
         });
-        this.sent.push({
-          lane: spec.id,
-          beat: s.beat,
-          length: s.lengthBeats,
-          note: s.midi,
-          downbeat: s.downbeat,
-        });
       }
-      if (events.length) {
+      if (events.length && spec.target) {
         this.stats.sent += events.length;
         this.o.sink.send(events, spec.target);
       }
     }
     this.to = until;
+    this.o.onSteps?.(played, until);
     if (this.sent.length > 2000) this.sent.splice(0, this.sent.length - 2000);
   }
 }

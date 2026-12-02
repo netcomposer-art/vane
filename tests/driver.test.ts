@@ -102,3 +102,19 @@ describe("VANE driver", () => {
     expect(r.notes()[0].velocity).toBeCloseTo(0.4);
   });
 });
+
+describe("VANE driver: the Catcher's feed (Peter, 2026-12-01)", () => {
+  it("a quiet lane plays on for the Catcher but sends nothing; every pump reports what was played", () => {
+    const r = rig([spec(1, "astrid-synth#1"), { ...spec(2, "nyx#1"), quiet: true }]);
+    const heard: number[] = [];
+    (r.d as unknown as { o: { onSteps: (p: { lane: number }[]) => void } }).o.onSteps = (p) =>
+      heard.push(...p.map((x) => x.lane));
+    r.d.start(0, false);
+    for (let t = 0; t <= 1; t += 0.02) r.at(t);
+    expect(r.notes("nyx#1")).toHaveLength(0);
+    expect(r.notes("astrid-synth#1").length).toBeGreaterThan(0);
+    expect(heard).toContain(1);
+    expect(heard).toContain(2);
+    expect(r.d.sent.some((s) => s.lane === 2 && s.quiet)).toBe(true);
+  });
+});
