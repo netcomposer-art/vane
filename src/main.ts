@@ -19,6 +19,7 @@ import {
   type ArpOrder,
   CHORD_CATEGORIES,
   CHORD_LIBRARY,
+  type ControlEvent,
   LANE_SHAPES,
   LANE_SHAPE_ORDERS,
 } from "@netcomposer/nc-notes";
@@ -35,6 +36,17 @@ import {
 } from "./catcher";
 import { type ClockLike, followClock } from "./clock-follow";
 import { Driver, type LaneSpec, type Sent, TICK_MS, type TransportLike } from "./driver";
+import {
+  DRONE_FILTERS,
+  RATE_SNAPS,
+  cutoffHz,
+  droneInterval,
+  filterParams,
+  hzText,
+  noteMoveText,
+  rateText,
+  sendText,
+} from "./drone";
 import { Keys, type PlayedLike } from "./keys";
 import {
   ARIA_SOURCES,
@@ -71,11 +83,13 @@ import {
   type SliderKey,
   TIMES,
   type VaneState,
+  addDroneLane,
   addLane,
   audible,
   cleanName,
   clearLane,
   defaultState,
+  droneNote,
   gainFromFader,
   harvestSettings,
   holdBars,
@@ -351,10 +365,54 @@ const addButton = h(
   { class: "nc-page-action", type: "button", "data-vane": "add" },
   "Add lane",
 );
+// Add lane: an Arp or a Drone (Peter, 2026-12-02), from a small menu under the button.
+const addMenu = h("div", { class: "vane-add-menu", role: "menu", hidden: "" });
+function addItem(id: string, title: string, sub: string, run: () => void): HTMLButtonElement {
+  const b = h(
+    "button",
+    { class: "vane-add-item", type: "button", role: "menuitem", "data-vane": id },
+    h("span", { class: "vane-add-title" }, title),
+    h("span", { class: "vane-sub" }, sub),
+  );
+  b.addEventListener("click", () => {
+    addMenu.hidden = true;
+    run();
+  });
+  return b;
+}
+addMenu.append(
+  addItem("add-arp", "Arp", "A chord, scale or keys, in a shape", () => {
+    const next = addLane(state);
+    if (next) apply(next);
+  }),
+  addItem("add-drone", "Drone", "One note, a pulse; filter and sends", () => addDrone()),
+);
+addButton.setAttribute("aria-haspopup", "menu");
+addButton.textContent = "Add lane ▾";
 addButton.addEventListener("click", () => {
-  const next = addLane(state);
-  if (next) apply(next);
+  addMenu.hidden = !addMenu.hidden;
 });
+document.addEventListener("pointerdown", (e) => {
+  if (!addMenu.hidden && !addMenu.contains(e.target as Node) && e.target !== addButton)
+    addMenu.hidden = true;
+});
+/** A new Drone gets its own new Synth when the Studio can add one (Peter: "a separate instrument channel for every Drone"). */
+function addDrone(): void {
+  if (state.lanes.length >= MAX_LANES) return;
+  const made = newSynth();
+  const next = addDroneLane(state, made ?? defaultTarget());
+  if (next) {
+    apply(next);
+    pushSends(lane(next.selected));
+  }
+}
+function newSynth(): string | null {
+  try {
+    return host?.addInstrument?.({ v: 1, type: "astrid-synth" }) ?? null;
+  } catch {
+    return null;
+  }
+}
 const header = h(
   "header",
   { class: "nc-page-hd" },
@@ -384,7 +442,7 @@ const header = h(
       viewButton("catch", "Catcher"),
       viewButton("mod", "Modulation"),
     ),
-    addButton,
+    h("div", { class: "vane-add" }, addButton, addMenu),
   ),
 );
 
@@ -633,15 +691,7 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
   remove.setAttribute("title", "Delete lane");
   remove.addEventListener("click", () => deleteLane(l.id));
 
-  const row = h(
-    "div",
-    {
-      class: "vane-row",
-      "data-lane": String(l.id),
-      "data-selected": selected ? "true" : undefined,
-      "data-muted": l.mute ? "true" : undefined,
-    },
-    h("div", { class: "vane-cell vane-who" }, name, plays),
+  const arpCells = () => [
     h(
       "div",
       { class: "vane-cell vane-notes" },
@@ -655,6 +705,33 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
     h("div", { class: "vane-cell" }, rate),
     h("div", { class: "vane-cell" }, time),
     h("div", { class: "vane-cell vane-sliders" }, ...SLIDERS.map((k, i) => laneSlider(l, k, i))),
+  ];
+  const row = h(
+    "div",
+    {
+      class: "vane-row",
+      "data-lane": String(l.id),
+      "data-kind": l.kind,
+      "data-selected": selected ? "true" : undefined,
+      "data-muted": l.mute ? "true" : undefined,
+    },
+    h(
+      "div",
+      { class: "vane-cell vane-who" },
+      name,
+      l.kind === "drone" ? dronePlays(l, list) : plays,
+    ),
+    ...(l.kind === "drone"
+      ? [
+          h(
+            "div",
+            { class: "vane-cell vane-drone-sum" },
+            h("span", { class: "vane-drone-kind" }, "Drone"),
+            h("span", { class: "vane-sub" }, droneSummary(l)),
+          ),
+        ]
+      : []),
+    ...(l.kind === "drone" ? [] : arpCells()),
     h(
       "div",
       { class: "vane-cell vane-mix" },
@@ -773,6 +850,11 @@ function paintTable(): void {
 /** The selected lane's Shape: the four orders its slider moves through (Peter, 2026-12-01). */
 function paintDetail(): void {
   const l = lane(state.selected);
+  detail.classList.toggle("vane-detail-drone", l.kind === "drone");
+  if (l.kind === "drone") {
+    paintDronePanel(l);
+    return;
+  }
   const n = state.lanes.indexOf(l) + 1;
   const picks = [0, 1, 2, 3].map((i) =>
     select(
@@ -819,6 +901,308 @@ function textButton(label: string, id: string, onClick: () => void): HTMLButtonE
   const b = h("button", { class: "vane-text-btn", type: "button", "data-vane": id }, label);
   b.addEventListener("click", onClick);
   return b;
+}
+
+// ------------------------------------------------------------------------------------------------- the Drone lane
+
+const NEW_SYNTH = "__new";
+/** A Drone's Plays: the instruments, and a new Synth of its own (Peter, 2026-12-02). */
+function dronePlays(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
+  if (!host) return h("span", { class: "vane-sub" }, "Studio only");
+  return select(
+    "vane-plays",
+    "Plays",
+    [
+      { value: "", label: "Nothing" },
+      ...list.map((t) => ({ value: t.instance, label: t.name })),
+      // Its new Synth, still loading.
+      ...(l.target && !list.some((t) => t.instance === l.target)
+        ? [{ value: l.target, label: "New Synth (loading)" }]
+        : []),
+      ...(host.addInstrument ? [{ value: NEW_SYNTH, label: "New Synth for this Drone" }] : []),
+    ],
+    l.target ?? "",
+    (v) => {
+      const target = v === NEW_SYNTH ? newSynth() : v || null;
+      setLane(l.id, { target });
+      pushDrone(lane(l.id));
+    },
+  );
+}
+function droneSummary(l: LaneState): string {
+  const f = DRONE_FILTERS.find((x) => x.id === l.filter)?.label ?? "";
+  const midi = droneNote(l);
+  return `${poolName(l)} · ${noteName(midi)} · ${rateText(droneInterval(l.rate, l.rateSnap), l.rateSnap).split(" · ")[0]} · ${f}`;
+}
+
+/** The Drone's filter, as its instrument's own knobs (param controls at the beat now; ASTRID applies them as it plays). */
+let paramSerial = 0;
+function pushFilter(l: LaneState): void {
+  if (l.kind !== "drone" || !l.target || !source?.sendControls) return;
+  const t = transport();
+  const beat = t.running ? t.beatAt(sharedNow()) : Math.max(0, t.beatAt(sharedNow()));
+  const events: ControlEvent[] = filterParams(l.filter, l.cutoff, l.reso).map((p) => ({
+    type: "param",
+    id: `drone-${l.id}-${++paramSerial}`,
+    beat,
+    param: p.param,
+    value: Math.round(p.value * 10000) / 10000,
+  }));
+  try {
+    source.sendControls(events, l.target);
+  } catch {
+    // an older Studio: the filter stays as the instrument has it
+  }
+}
+/** The Drone's sends, as its instrument's Mix strip A (Reverb) and B (Delay). */
+function pushSends(l: LaneState): void {
+  if (l.kind !== "drone" || !l.target) return;
+  try {
+    host?.setMixSends?.(l.target, { a: l.reverb, b: l.delay });
+  } catch {
+    // an older Studio
+  }
+}
+function pushDrone(l: LaneState): void {
+  pushFilter(l);
+  pushSends(l);
+}
+const pushDrones = () => {
+  for (const l of state.lanes) if (l.kind === "drone") pushDrone(l);
+};
+
+function snapToggles<T extends string>(
+  items: { id: T; label: string }[],
+  on: T,
+  pick: (v: T) => void,
+  id: string,
+): HTMLElement {
+  return h(
+    "div",
+    { class: "vane-snap" },
+    h("span", { class: "vane-snap-label" }, "Snap"),
+    ...items.map((it) => quietToggle(it.label, it.id === on, `${id}-${it.id}`, () => pick(it.id))),
+  );
+}
+
+function paintDronePanel(l: LaneState): void {
+  const id = l.id;
+  const set = (patch: Partial<LaneState>, rebuild = true) => setLane(id, patch, rebuild);
+  const scale = SCALES.find((x) => x.id === l.droneScale);
+  const nowNote = h("span", { class: "vane-mono" });
+  const paintNow = () => {
+    const cur = lane(id);
+    nowNote.replaceChildren(
+      "Now playing ",
+      h("span", { class: "vane-drone-note" }, noteName(droneNote(cur))),
+      ` · ${noteMoveText(cur.note, cur.noteSnap, !!cur.droneScale)}`,
+    );
+  };
+  paintNow();
+  const rootPick = select(
+    "vane-drone-root",
+    "Key",
+    NOTE_NAMES.map((n, i) => ({ value: String(i), label: n })),
+    String(l.root),
+    (v) => set({ root: Number(v) }),
+  );
+  const octPick = select(
+    "vane-drone-octave",
+    "Octave",
+    Array.from({ length: OCTAVE_MAX - OCTAVE_MIN + 1 }, (_, i) => ({
+      value: String(OCTAVE_MIN + i),
+      label: `Oct ${OCTAVE_MIN + i}`,
+    })),
+    String(l.octave),
+    (v) => set({ octave: Number(v) }),
+  );
+  const scalePick = select(
+    "vane-drone-scale",
+    "Scale",
+    [{ value: "", label: "No scale" }, ...SCALES.map((x) => ({ value: x.id, label: x.name }))],
+    l.droneScale,
+    (v) => set({ droneScale: v }),
+  );
+  const rate = catchSlider(
+    "drone-rate",
+    "Rate",
+    l.rate,
+    0,
+    (v) => rateText(droneInterval(v, lane(id).rateSnap), lane(id).rateSnap),
+    (v) => set({ rate: v }, false),
+  );
+  const note = catchSlider(
+    "drone-note",
+    "Note",
+    (l.note + 1) / 2,
+    2,
+    (v) => {
+      const cur = lane(id);
+      return `${noteMoveText(v * 2 - 1, cur.noteSnap, !!cur.droneScale)} · ${noteName(droneNote({ ...cur, note: v * 2 - 1 }))}`;
+    },
+    (v) => {
+      set({ note: Math.abs(v - 0.5) < 0.01 ? 0 : v * 2 - 1 }, false);
+      paintNow();
+    },
+  );
+  note.classList.add("vane-bipolar");
+  const gate = catchSlider(
+    "drone-gate",
+    "Gate",
+    l.gate,
+    3,
+    (v) => `${Math.round(10 + v * 90)}%`,
+    (v) => set({ gate: v }, false),
+  );
+  const cutoff = catchSlider(
+    "drone-cutoff",
+    "Cutoff",
+    l.cutoff,
+    4,
+    (v) => (lane(id).filter === "off" ? "open" : hzText(cutoffHz(lane(id).filter, v))),
+    (v) => {
+      set({ cutoff: v }, false);
+      pushFilter(lane(id));
+    },
+  );
+  const reso = catchSlider(
+    "drone-reso",
+    "Resonance",
+    l.reso,
+    5,
+    (v) =>
+      lane(id).filter === "hp" || lane(id).filter === "off" ? "—" : `${Math.round(v * 100)}%`,
+    (v) => {
+      set({ reso: v }, false);
+      pushFilter(lane(id));
+    },
+  );
+  const reverb = catchSlider("drone-reverb", "Reverb · A", l.reverb, 5, sendText, (v) => {
+    set({ reverb: v }, false);
+    pushSends(lane(id));
+  });
+  const delay = catchSlider("drone-delay", "Delay · B", l.delay, 6, sendText, (v) => {
+    set({ delay: v }, false);
+    pushSends(lane(id));
+  });
+  const target = l.target ? targetName(l.target) : null;
+  const canSend = !!host?.setMixSends;
+  const canFilter = !!source?.sendControls && !!l.target && /^astrid-synth/.test(l.target);
+  detail.replaceChildren(
+    h(
+      "div",
+      { class: "vane-drone-head" },
+      h("span", { class: "vane-label" }, laneLabel(state, l)),
+      h(
+        "span",
+        { class: "vane-sub" },
+        "The key's root on every step, at the Studio's tempo: a note beat.",
+      ),
+      h("span", { class: "vane-detail-gap" }),
+      ...(undo
+        ? [
+            h("span", { class: "vane-sub" }, undo.label),
+            textButton("Undo", "undo", () => {
+              if (!undo) return;
+              const back = undo.state;
+              window.clearTimeout(undo.timer);
+              undo = null;
+              apply(back);
+            }),
+          ]
+        : []),
+      textButton("Clear lane", "clear", clearSelected),
+      textButton("Delete lane", "delete", () => deleteLane(l.id)),
+    ),
+    h(
+      "div",
+      { class: "vane-drone-grid" },
+      h(
+        "div",
+        { class: "vane-drone-key" },
+        h("span", { class: "vane-label vane-sub" }, "Key"),
+        h("div", { class: "vane-pair" }, rootPick, octPick),
+        h("span", { class: "vane-label vane-sub" }, "Scale (optional)"),
+        scalePick,
+        nowNote,
+      ),
+      h(
+        "div",
+        { class: "vane-drone-col" },
+        rate,
+        snapToggles(RATE_SNAPS, l.rateSnap, (v) => set({ rateSnap: v }), "rate-snap"),
+      ),
+      h(
+        "div",
+        { class: "vane-drone-col" },
+        note,
+        scale
+          ? snapToggles(
+              [
+                { id: "scale" as const, label: "In scale" },
+                { id: "chromatic" as const, label: "Chromatic" },
+              ],
+              l.noteSnap,
+              (v) => set({ noteSnap: v }),
+              "note-snap",
+            )
+          : h("span", { class: "vane-sub" }, "Chromatic (no scale)"),
+      ),
+      h("div", { class: "vane-drone-col" }, gate),
+    ),
+    h(
+      "div",
+      { class: "vane-drone-grid vane-drone-rule" },
+      h(
+        "div",
+        { class: "vane-drone-key" },
+        h("span", { class: "vane-label vane-sub" }, "Filter"),
+        h(
+          "div",
+          { class: "vane-snap" },
+          ...DRONE_FILTERS.map((f) =>
+            quietToggle(f.label, f.id === l.filter, `filter-${f.id}`, () => {
+              set({ filter: f.id });
+              pushFilter(lane(id));
+            }),
+          ),
+        ),
+        h(
+          "p",
+          { class: "vane-note" },
+          canFilter
+            ? `Moves ${target}'s own filter (its Filter, Resonance and High-pass) while it plays.`
+            : l.target
+              ? `${target} has no filter VANE can move: sends only.`
+              : "Choose an instrument for the Drone.",
+        ),
+      ),
+      cutoff,
+      reso,
+      h("div", {}),
+    ),
+    h(
+      "div",
+      { class: "vane-drone-grid vane-drone-rule" },
+      h(
+        "div",
+        { class: "vane-drone-key" },
+        h("span", { class: "vane-label vane-sub" }, "Sends"),
+        h(
+          "p",
+          { class: "vane-note" },
+          !canSend
+            ? "This Studio can't set sends from VANE yet."
+            : target
+              ? `${target}'s sends in the Mix: A · Reverb, B · Delay.`
+              : "Choose an instrument for the Drone.",
+        ),
+      ),
+      reverb,
+      delay,
+      h("div", {}),
+    ),
+  );
 }
 
 // ------------------------------------------------------------------------------------------------- the weave
@@ -1798,7 +2182,11 @@ playOwner?.onAll(() => {
 });
 // A start decides again whether VANE is in (before the driver follows it).
 clock?.onChange((c) => {
-  if (c.kind === "start") sittingOut = !startIncludes();
+  if (c.kind === "start") {
+    sittingOut = !startIncludes();
+    // Each Drone's filter, from the beat the run starts (an instrument applies param controls while it plays).
+    window.setTimeout(pushDrones, 0);
+  }
 });
 
 function paintStatus(): void {
@@ -1854,13 +2242,26 @@ function paint(): void {
 sync();
 paint();
 if (clock) followClock(clock, driver, sharedNow, { include: () => !sittingOut });
+/** The instruments seen in the Studio this visit (a lane's instrument leaving is one seen, then gone). */
+const seenTargets = new Set<string>(targets().map((t) => t.instance));
 host?.onNotesTargets?.(() => {
-  // A lane whose instrument left keeps its other settings; it plays nothing until one is picked.
+  // A lane whose instrument left keeps its other settings; it plays nothing until one is picked. Only an instrument
+  // seen and then gone counts: a Drone's new Synth is not in the list until it has loaded.
   const ids = new Set(targets().map((t) => t.instance));
+  const gone = [...seenTargets].filter((t) => !ids.has(t));
+  for (const t of ids) seenTargets.add(t);
+  for (const t of gone) seenTargets.delete(t);
   let next = state;
   for (const l of state.lanes)
-    if (l.target && !ids.has(l.target)) next = patchLane(next, l.id, { target: null });
+    if (l.target && gone.includes(l.target)) next = patchLane(next, l.id, { target: null });
+  if (next.catcher.harvest.target && gone.includes(next.catcher.harvest.target))
+    next = {
+      ...next,
+      catcher: { ...next.catcher, harvest: { ...next.catcher.harvest, target: null } },
+    };
   apply(next);
+  // A new Synth for a Drone has its strip and its filter now.
+  pushDrones();
 });
 // Keys in: every hand-played note in the Studio; a change re-reads the Keys lanes on the next step.
 host?.onPlayed?.((source, events) => {

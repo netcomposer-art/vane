@@ -461,6 +461,115 @@
   color: var(--nc-ui-text-sub);
 }
 
+/* ---------------------------------------------------------------- Add lane menu, the Drone lane */
+.vane-add {
+  position: relative;
+}
+.vane-add-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + var(--nc-ui-space-6));
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  min-width: calc(var(--nc-ui-space-64) * 4);
+  padding-block: var(--nc-ui-space-6);
+  background: var(--nc-ui-module-bg);
+  border: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+  border-radius: var(--nc-ui-radius-xs);
+}
+.vane-add-item {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: var(--nc-ui-space-2);
+  padding: var(--nc-ui-space-8) var(--nc-ui-space-16);
+  text-align: left;
+}
+.vane-add-item:hover,
+.vane-add-item:focus-visible {
+  background: var(--nc-ui-module-bg-stack-1);
+}
+.vane-add-title {
+  font-size: var(--nc-ui-font-size-sm);
+  color: var(--nc-ui-text);
+}
+.vane-drone-sum {
+  grid-column: 2 / span 4;
+  display: flex;
+  align-items: baseline;
+  gap: var(--nc-ui-space-16);
+  min-width: 0;
+}
+.vane-drone-kind {
+  font-size: var(--nc-ui-font-size-2xs);
+  letter-spacing: var(--nc-ui-label-tracking);
+  text-transform: uppercase;
+}
+.vane-drone-open {
+  margin-left: auto;
+}
+.vane-detail.vane-detail-drone {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--nc-ui-space-24);
+  padding: var(--nc-ui-space-24) var(--nc-ui-space-24);
+  border: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+  border-radius: var(--nc-ui-radius-xs);
+  background: var(--nc-ui-module-bg);
+}
+.vane-drone-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--nc-ui-space-16);
+  padding-bottom: var(--nc-ui-space-8);
+  border-bottom: var(--nc-ui-hairline) solid var(--nc-ui-text);
+}
+.vane-drone-grid {
+  display: grid;
+  grid-template-columns: calc(var(--nc-ui-space-64) * 4) repeat(3, minmax(0, 1fr));
+  column-gap: var(--nc-ui-space-40);
+  align-items: start;
+}
+.vane-drone-rule {
+  padding-top: var(--nc-ui-space-20);
+  border-top: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+}
+.vane-drone-key .vane-pair {
+  display: flex;
+  gap: var(--nc-ui-space-16);
+}
+.vane-drone-key .nc-select {
+  width: auto;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.vane-drone-key,
+.vane-drone-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nc-ui-space-12);
+  min-width: 0;
+}
+.vane-snap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--nc-ui-space-12);
+}
+.vane-snap-label {
+  font-size: var(--nc-ui-font-size-3xs);
+  letter-spacing: var(--nc-ui-label-tracking);
+  text-transform: uppercase;
+  color: var(--nc-ui-text-sub);
+}
+.vane-drone-note {
+  color: var(--vane-indigo);
+}
+
 /* ---------------------------------------------------------------- modulation */
 .vane-mod {
   display: grid;
@@ -702,8 +811,13 @@
   }
   .vane-mod,
   .vane-catch-cols,
-  .vane-together-body {
+  .vane-together-body,
+  .vane-drone-grid {
     grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--nc-ui-space-16);
+  }
+  .vane-drone-sum {
+    grid-column: 1 / -1;
   }
   .vane-catch-sliders {
     grid-template-columns: repeat(2, minmax(0, 1fr));
