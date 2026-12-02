@@ -169,3 +169,11 @@ describe("VANE's Modulation takes the Global LFOs", () => {
     expect(sanitizeMod(JSON.parse(JSON.stringify(m))).amounts.lfo1).toEqual({ shape: 0.5 });
   });
 });
+
+describe("the band follows a Global LFO's Amount and Offset", () => {
+  it("one-way LFO (0…+1) swings only up from where the slider is set", () => {
+    expect(modBand({ src: "lfo2", depth: 0.4 }, 0.5, [0, 1])).toEqual([0.5, 0.9]);
+    expect(modBand({ src: "lfo2", depth: -0.4 }, 0.5, [0, 1])).toEqual([0.09999999999999998, 0.5]);
+    expect(modBand({ src: "lfo1", depth: 0.4 }, 0.5, [-0.3, 0.3])[1]).toBeCloseTo(0.62, 6);
+  });
+});
