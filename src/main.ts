@@ -2564,10 +2564,13 @@ function paintModLive(): void {
   }
   if (lfoHead)
     lfoHead.textContent = !host?.globalLfos ? "Open VANE in the Studio" : "Set in the LFO module";
-  for (const [k, el] of lfoNames) el.textContent = lfoRowName(k);
+  if (lfoList) {
+    const text = LFO_SOURCES.map(lfoRowName).join("\n");
+    if (lfoList.textContent !== text) lfoList.textContent = text;
+  }
 }
 let lfoHead: HTMLElement | null = null;
-const lfoNames = new Map<LfoSource, HTMLElement>();
+let lfoList: HTMLElement | null = null;
 /** "LFO 1 · Sine 0.25 Hz". */
 function lfoRowName(k: LfoSource): string {
   const i = lfoIndex(k);
@@ -2757,17 +2760,13 @@ function paintMod(): void {
   );
   // Global LFOs (the Studio's; Peter, 2026-12-02)
   lfoHead = h("span", { class: "vane-sub" }, "");
-  lfoNames.clear();
+  lfoList = h("span", { class: "vane-mono vane-lfo-list" }, LFO_SOURCES.map(lfoRowName).join("\n"));
   const lfoBlock = h(
     "div",
     { class: "vane-src", "data-vane": "global-lfos" },
     sourceHead("Global LFOs", lfoHead),
-    ...LFO_SOURCES.map((k) => {
-      const row = meterRow(k, lfoRowName(k));
-      const name = row.querySelector<HTMLElement>(".vane-meter-name");
-      if (name) lfoNames.set(k, name);
-      return row;
-    }),
+    ...LFO_SOURCES.map((k) => meterRow(k, `LFO ${lfoIndex(k) + 1}`)),
+    lfoList,
     h(
       "p",
       { class: "vane-note" },
