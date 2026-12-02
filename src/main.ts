@@ -2939,3 +2939,13 @@ new MutationObserver(() => {
   attributes: true,
   attributeFilter: ["data-nc-theme", "data-nc-skin"],
 });
+// Tests and the console: the Drone's Mod as it runs.
+(window as Window & { __vane?: unknown }).__vane = {
+  state: () => state,
+  lfos: () => globalLfos,
+  modsLive: () => [...modsLive.keys()],
+  now: (id: number) => {
+    const l = state.lanes.find((x) => x.id === id);
+    return l ? droneMoved(l, sourcesNow()) : null;
+  },
+};
