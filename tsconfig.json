@@ -15,6 +15,7 @@
     "paths": {
       "@netcomposer/nc-clock": ["vendor/nc-clock/src/index.ts"],
       "@netcomposer/nc-notes": ["vendor/nc-notes/src/index.ts"],
+      "@netcomposer/nc-ui/taper": ["vendor/nc-ui/src/primitives/taper.d.ts"],
       "@netcomposer/nc-ui": ["vendor/nc-ui/src/index.d.ts"],
       "@netcomposer/nc-ui/*": ["vendor/nc-ui/*"],
       "@netcomposer/nc-situation": ["vendor/nc-situation/src/index.ts"],

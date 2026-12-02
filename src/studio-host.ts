@@ -5,7 +5,7 @@
  *
  * Trimmed from CALLIOPE's studio-host.ts (the same bridge, the parts VANE uses).
  */
-import type { NoteEvent, NotesOffReason, TargetRole } from "@netcomposer/nc-notes";
+import type { ControlEvent, NoteEvent, NotesOffReason, TargetRole } from "@netcomposer/nc-notes";
 import type { SituationWants } from "@netcomposer/nc-situation";
 import type { ClockLike } from "./clock-follow";
 
@@ -24,6 +24,8 @@ export interface StudioNotesSource {
   send(events: readonly NoteEvent[], target?: string): void;
   restart(): void;
   off(reason?: NotesOffReason, atBeat?: number): void;
+  /** Controls (nc-notes `controls`): the Drone's `param` events move its instrument's filter. */
+  sendControls?(events: readonly ControlEvent[], target?: string): void;
   setTarget(target: string, setting: StudioNotesTargetSetting): void;
   removeTarget(target: string): void;
   remove(): void;
@@ -56,6 +58,11 @@ export interface StudioHost {
   onSituationSources?(listener: () => void): () => void;
   /** Hear what is played by hand on every instance (nc-notes `played`): the source instance and its events. */
   onPlayed?(listener: (source: string, events: unknown[]) => void): () => void;
+  /** Add an instrument (its tab not shown): `{ v: 1, type: "astrid-synth" }`; the new instance id, or null. */
+  addInstrument?(request: { v: 1; type: string }): string | null;
+  /** An instrument's Mix sends (A · Reverb, B · Delay), 0–1 from off to 0 dB; null: no strip. */
+  mixSends?(instance: string): { a: number; b: number } | null;
+  setMixSends?(instance: string, sends: { a?: number; b?: number }): void;
 }
 
 /** Who started the Studio's clock (nc-studio play-owner.ts): an instrument's own Play plays it alone. */

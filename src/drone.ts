@@ -1,0 +1,177 @@
+/**
+ * The Drone lane (Peter, 2026-12-02: "design a new type of Lane… Drone"; canvas board "VANE — Drone lane"). The key's
+ * root on every 1/8 at the Studio's tempo, a note beat, with Rate (1/2 to stutter), Note (in scale or chromatic),
+ * Gate, a Filter and the Reverb and Delay sends.
+ *
+ * VANE makes no sound, so the Filter and the sends move the instrument the Drone plays: its own Cutoff, Resonance and
+ * High-pass (nc-notes `param` controls, the path LUPA's knob passes use) and its Mix strip's sends. Each Drone gets its
+ * own instrument (Peter, 2026-12-02: "I will create a separate instrument channel for every Drone Lane").
+ *
+ * Pure.
+ */
+import type { ArpLaneSettings } from "@netcomposer/nc-notes";
+import { LANE_SHAPES, RATES } from "@netcomposer/nc-notes";
+import { taperToUnit } from "@netcomposer/nc-ui/taper";
+
+export type RateSnap = "straight" | "all" | "free";
+export const RATE_SNAPS: { id: RateSnap; label: string }[] = [
+  { id: "straight", label: "Straight" },
+  { id: "all", label: "Dotted + triplet" },
+  { id: "free", label: "Free" },
+];
+export type NoteSnap = "scale" | "chromatic";
+export type DroneFilter = "lp" | "bp" | "hp" | "off";
+export const DRONE_FILTERS: { id: DroneFilter; label: string }[] = [
+  { id: "lp", label: "LP" },
+  { id: "bp", label: "BP" },
+  { id: "hp", label: "HP" },
+  { id: "off", label: "Off" },
+];
+
+/** The slowest and fastest a Drone steps: a half note (2 per whole note) to a 1/128 (stutter). */
+export const RATE_MIN = 2;
+export const RATE_MAX = 128;
+const STRAIGHT = [2, 4, 8, 16, 32, 64, 128];
+const ALL = [
+  ...new Set([...RATES.map((r) => r.value).filter((v) => v >= RATE_MIN), 64, 96, 128]),
+].sort((a, b) => a - b);
+/** The Rate slider (0–1, logarithmic) as steps per whole note, snapped as asked. */
+export function droneInterval(v: number, snap: RateSnap): number {
+  const x = Math.max(0, Math.min(1, v));
+  const free = RATE_MIN * (RATE_MAX / RATE_MIN) ** x;
+  if (snap === "free") return Math.round(free * 1000) / 1000;
+  const list = snap === "straight" ? STRAIGHT : ALL;
+  return list.reduce((best, r) =>
+    Math.abs(Math.log(r / free)) < Math.abs(Math.log(best / free)) ? r : best,
+  );
+}
+/** Where a rate sits on the Rate slider. */
+export const rateSlider = (interval: number) =>
+  Math.log(interval / RATE_MIN) / Math.log(RATE_MAX / RATE_MIN);
+/** "1/8 · 8 per bar", "1/128 · stutter", "1/11.3 · free". */
+export function rateText(interval: number, snap: RateSnap): string {
+  const named = RATES.find((r) => Math.abs(r.value - interval) < 1e-6)?.short;
+  const name =
+    named ??
+    (STRAIGHT.includes(interval) || interval === 96
+      ? `1/${interval === 96 ? "64T" : interval}`
+      : `1/${interval.toFixed(1)}`);
+  const perBar = interval;
+  const what =
+    interval >= 64
+      ? "stutter"
+      : snap === "free" && !named
+        ? "free"
+        : `${Math.round(perBar * 10) / 10} per bar`;
+  return `${name} · ${what}`;
+}
+
+/** The Note slider (−1…1) as a move from the root: scale steps (−7…+7) in a scale, else semitones (−12…+12). */
+export function droneMidi(
+  root: number,
+  octave: number,
+  steps: readonly number[] | null,
+  note: number,
+  snap: NoteSnap,
+): number {
+  const base = 12 * (octave + 1) + root;
+  const v = Math.max(-1, Math.min(1, note));
+  let midi: number;
+  if (snap === "scale" && steps && steps.length) {
+    const n = Math.round(v * 7);
+    const len = steps.length;
+    const oct = Math.floor(n / len);
+    const idx = ((n % len) + len) % len;
+    midi = base + oct * 12 + steps[idx];
+  } else midi = base + Math.round(v * 12);
+  return Math.max(0, Math.min(127, midi));
+}
+/** "+1 step", "−3 st", "root". */
+export function noteMoveText(note: number, snap: NoteSnap, inScale: boolean): string {
+  const scale = snap === "scale" && inScale;
+  const n = Math.round(Math.max(-1, Math.min(1, note)) * (scale ? 7 : 12));
+  if (!n) return "root";
+  const sign = n > 0 ? "+" : "−";
+  return scale
+    ? `${sign}${Math.abs(n)} step${Math.abs(n) === 1 ? "" : "s"}`
+    : `${sign}${Math.abs(n)} st`;
+}
+
+/** What the Drone's ArpLane reads: one note, at its rate. */
+export function droneLaneSettings(
+  midi: number,
+  interval: number,
+  gate: number,
+  velocity = 0.8,
+): Partial<ArpLaneSettings> {
+  return {
+    notes: [midi],
+    interval,
+    shape: 0,
+    shapes: [...LANE_SHAPES],
+    density: 1,
+    range: 1,
+    rotate: 0,
+    gate: 10 + Math.max(0, Math.min(1, gate)) * 90,
+    velocity,
+    accent: 0,
+    barBeats: 4,
+    beatUnit: 4,
+  };
+}
+
+/** The Cutoff slider (0–1) as Hz for a filter type: LP 40 Hz–18 kHz; HP 20 Hz–1 kHz; BP centre 60 Hz–1.5 kHz. */
+export function cutoffHz(filter: DroneFilter, c: number): number {
+  const x = Math.max(0, Math.min(1, c));
+  if (filter === "hp") return 20 * 50 ** x;
+  if (filter === "bp") return 60 * 25 ** x;
+  return 40 * 450 ** x;
+}
+export function hzText(hz: number): string {
+  return hz >= 1000 ? `${(hz / 1000).toFixed(hz >= 10000 ? 0 : 1)} kHz` : `${Math.round(hz)} Hz`;
+}
+
+/**
+ * The instrument's knobs for a Filter (ASTRID's ids, each 0–1 along its travel, taper applied): LP is its low-pass,
+ * HP its high-pass (up to 1 kHz) with the low-pass open, BP the two around a centre, Off both open.
+ */
+export function filterParams(
+  filter: DroneFilter,
+  c: number,
+  reso: number,
+): { param: string; value: number }[] {
+  const lp = (hz: number) => taperToUnit("freq", 20, 20000, Math.max(20, Math.min(20000, hz)));
+  const hp = (hz: number) =>
+    hz < 10 ? 0 : taperToUnit("freq", 0, 1000, Math.max(0, Math.min(1000, hz)));
+  const hz = cutoffHz(filter, c);
+  const r = Math.max(0, Math.min(1, reso));
+  if (filter === "off")
+    return [
+      { param: "cutoff", value: 1 },
+      { param: "hpf", value: 0 },
+    ];
+  if (filter === "lp")
+    return [
+      { param: "cutoff", value: lp(hz) },
+      { param: "hpf", value: 0 },
+      { param: "resonance", value: r },
+    ];
+  if (filter === "hp")
+    return [
+      { param: "cutoff", value: 1 },
+      { param: "hpf", value: hp(hz) },
+    ];
+  return [
+    { param: "cutoff", value: lp(hz * 1.6) },
+    { param: "hpf", value: hp(hz / 1.6) },
+    { param: "resonance", value: r },
+  ];
+}
+
+/** A Mix send's place (0–1, off to 0 dB) as the Mix reads it: the Studio's fader law runs from −54 dB to 0 dB here. */
+export const SEND_FLOOR_DB = -54;
+export function sendText(v: number): string {
+  if (v <= 0.001) return "off";
+  const db = SEND_FLOOR_DB * (1 - Math.min(1, v));
+  return `${db < -0.05 ? "−" : ""}${Math.abs(db).toFixed(1)} dB`;
+}

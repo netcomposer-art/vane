@@ -14,6 +14,16 @@ import {
  * it. Pure. Old saves always load (sanitizeState fills and clamps).
  */
 import { CHORD_KINDS, type CatcherSettings, DEFAULT_CATCHER } from "./catcher";
+import {
+  DRONE_FILTERS,
+  type DroneFilter,
+  type NoteSnap,
+  RATE_SNAPS,
+  type RateSnap,
+  droneInterval,
+  droneLaneSettings,
+  droneMidi,
+} from "./drone";
 import { DEFAULT_MOD, type ModState, sanitizeMod } from "./mod";
 
 export const STORAGE_BASE = "netcomposer.vane.state.v1";
@@ -66,6 +76,8 @@ export const LANE_RATES = RATES.filter((r) => r.value >= 2);
 export interface LaneState {
   /** Stable per lane (1, 2, …): never reused while the lane lives. */
   id: number;
+  /** An Arp (notes in a shape) or a Drone (one note, a pulse; drone.ts). */
+  kind: "arp" | "drone";
   /** The player's name for it (Peter, 2026-12-01: double-click the title); empty: "Lane n". */
   name: string;
   /** The instance this lane plays ("astrid-synth#1"), or null. */
@@ -97,6 +109,18 @@ export interface LaneState {
   level: number;
   mute: boolean;
   solo: boolean;
+  /** Drone: its scale ("" none), Rate (0–1) and snap, Note (−1…1) and snap, Filter, Cutoff, Resonance, sends. */
+  droneScale: string;
+  rate: number;
+  rateSnap: RateSnap;
+  note: number;
+  noteSnap: NoteSnap;
+  filter: DroneFilter;
+  cutoff: number;
+  reso: number;
+  /** The instrument's Mix sends, 0–1 of the way from off to 0 dB: A · Reverb, B · Delay. */
+  reverb: number;
+  delay: number;
 }
 
 export interface VaneState {
@@ -206,6 +230,7 @@ export { SLIDERS, type SliderKey } from "./sliders";
 export function defaultLane(id: number, target: string | null = null): LaneState {
   return {
     id,
+    kind: "arp",
     name: "",
     target,
     source: "chord",
@@ -229,7 +254,25 @@ export function defaultLane(id: number, target: string | null = null): LaneState
     level: 0.9,
     mute: false,
     solo: false,
+    ...DRONE_DEFAULTS,
   };
+}
+
+/** A new Drone: C2, no scale, every 1/8, a low-pass. */
+export const DRONE_DEFAULTS = {
+  droneScale: "",
+  rate: 1 / 3,
+  rateSnap: "straight" as RateSnap,
+  note: 0,
+  noteSnap: "scale" as NoteSnap,
+  filter: "lp" as DroneFilter,
+  cutoff: 0.55,
+  reso: 0.2,
+  reverb: 0.75,
+  delay: 0.6,
+};
+export function defaultDrone(id: number, target: string | null = null): LaneState {
+  return { ...defaultLane(id, target), kind: "drone", octave: 2, gate: 0.5, ...DRONE_DEFAULTS };
 }
 
 export function defaultState(): VaneState {
@@ -257,6 +300,7 @@ function sanitizeLane(raw: unknown, fallbackId: number): LaneState {
     : [];
   return {
     id: int(r.id, 1, 9999, fallbackId),
+    kind: r.kind === "drone" ? "drone" : "arp",
     name: typeof r.name === "string" ? cleanName(r.name) : "",
     target: typeof r.target === "string" && r.target ? r.target.slice(0, 64) : null,
     source: r.source === "scale" || r.source === "keys" ? r.source : "chord",
@@ -280,6 +324,18 @@ function sanitizeLane(raw: unknown, fallbackId: number): LaneState {
     level: num(r.level, 0, 1, d.level),
     mute: r.mute === true,
     solo: r.solo === true,
+    droneScale: SCALES.some((x) => x.id === r.droneScale) ? (r.droneScale as string) : "",
+    rate: num(r.rate, 0, 1, DRONE_DEFAULTS.rate),
+    rateSnap: RATE_SNAPS.some((x) => x.id === r.rateSnap) ? (r.rateSnap as RateSnap) : "straight",
+    note: num(r.note, -1, 1, 0),
+    noteSnap: r.noteSnap === "chromatic" ? "chromatic" : "scale",
+    filter: DRONE_FILTERS.some((x) => x.id === r.filter)
+      ? (r.filter as DroneFilter)
+      : DRONE_DEFAULTS.filter,
+    cutoff: num(r.cutoff, 0, 1, DRONE_DEFAULTS.cutoff),
+    reso: num(r.reso, 0, 1, DRONE_DEFAULTS.reso),
+    reverb: num(r.reverb, 0, 1, DRONE_DEFAULTS.reverb),
+    delay: num(r.delay, 0, 1, DRONE_DEFAULTS.delay),
   };
 }
 
@@ -320,6 +376,13 @@ export function patchLane(state: VaneState, id: number, patch: Partial<LaneState
   return { ...state, lanes: state.lanes.map((l) => (l.id === id ? { ...l, ...patch, id } : l)) };
 }
 
+/** Add a Drone lane (null at four lanes), playing `target` (its own instrument). */
+export function addDroneLane(state: VaneState, target: string | null): VaneState | null {
+  if (state.lanes.length >= MAX_LANES) return null;
+  const id = Math.max(0, ...state.lanes.map((l) => l.id)) + 1;
+  return { ...state, lanes: [...state.lanes, defaultDrone(id, target)], selected: id };
+}
+
 /** Add a lane: a copy of the selected one (so it starts from something that plays). Null at four lanes. */
 export function addLane(state: VaneState): VaneState | null {
   if (state.lanes.length >= MAX_LANES) return null;
@@ -357,7 +420,7 @@ export function levelText(p: number): string {
 export function clearLane(state: VaneState, id: number): VaneState {
   const l = state.lanes.find((x) => x.id === id);
   if (!l) return state;
-  const fresh = defaultLane(id, l.target);
+  const fresh = l.kind === "drone" ? defaultDrone(id, l.target) : defaultLane(id, l.target);
   return patchLane(state, id, {
     ...fresh,
     name: l.name,
@@ -394,6 +457,8 @@ export function lanePool(l: LaneState, keys: readonly number[] = []): number[] {
 
 /** What the lane's ArpLane reads (the sliders mapped to its ranges). */
 export function laneSettings(l: LaneState, keys: readonly number[] = []): Partial<ArpLaneSettings> {
+  if (l.kind === "drone")
+    return droneLaneSettings(droneNote(l), droneInterval(l.rate, l.rateSnap), l.gate);
   return {
     notes: lanePool(l, keys),
     interval: l.interval,
@@ -436,7 +501,17 @@ export const NOTE_NAMES = [
 export const noteName = (m: number) =>
   `${NOTE_NAMES[((m % 12) + 12) % 12]}${Math.floor(m / 12) - 1}`;
 
+/** The note a Drone plays now (MIDI). */
+export function droneNote(l: LaneState): number {
+  const scale = SCALES.find((x) => x.id === l.droneScale)?.steps ?? null;
+  return droneMidi(l.root, l.octave, scale, l.note, l.noteSnap);
+}
+
 export function poolName(l: LaneState): string {
+  if (l.kind === "drone") {
+    const sc = SCALES.find((x) => x.id === l.droneScale);
+    return `${NOTE_NAMES[l.root]}${sc ? ` ${sc.name}` : ""}`;
+  }
   if (l.source === "keys") return "Keys";
   if (l.source === "scale")
     return `${NOTE_NAMES[l.root]} ${(SCALES.find((s) => s.id === l.scale) ?? SCALES[0]).name.toLowerCase()}`;
