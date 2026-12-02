@@ -23,6 +23,7 @@ import {
   type GlobalLfos,
   LANE_SHAPES,
   LANE_SHAPE_ORDERS,
+  lfoRange,
   lfoSummary,
   lfoValue,
 } from "@netcomposer/nc-notes";
@@ -1379,7 +1380,8 @@ function paintModBands(withText: boolean): void {
     }
     const base = r.base();
     const scaled: DroneMod = r.half ? { ...line, depth: line.depth / 2 } : line;
-    const [lo, hi] = modBand(scaled, base);
+    const lfo = isLfo(line.src) ? globalLfos?.lfos[lfoIndex(line.src)] : null;
+    const [lo, hi] = modBand(scaled, base, lfo ? lfoRange(lfo) : undefined);
     const inset = 6;
     const w = Math.max(1, input.offsetWidth - inset * 2);
     const x0 = input.offsetLeft + inset;

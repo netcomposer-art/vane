@@ -134,12 +134,18 @@ export function modOffset(line: DroneMod | undefined, at: DroneSourcesNow): numb
  * The grey band: how far the source may swing a slider at `base` (0–1 places). The LFOs and ARIA swing both ways;
  * Place reads 0 at Shelter Island, so its band runs from `base` to `base + Depth`.
  */
-export function modBand(line: DroneMod, base: number): [number, number] {
+export function modBand(
+  line: DroneMod,
+  base: number,
+  /** The source's reach (−1…1): a Global LFO's Amount and Offset (nc-notes lfoRange); absent: all of it. */
+  reach: [number, number] = [-1, 1],
+): [number, number] {
   const d = line.depth;
   const one = isPlaceSource(line.src) && line.src === "distance";
-  const lo = one ? Math.min(base, base + d) : base - Math.abs(d);
-  const hi = one ? Math.max(base, base + d) : base + Math.abs(d);
-  return [Math.max(0, lo), Math.min(1, hi)];
+  const [r0, r1] = one ? [0, 1] : reach;
+  const a = base + d * r0;
+  const b = base + d * r1;
+  return [Math.max(0, Math.min(a, b)), Math.min(1, Math.max(a, b))];
 }
 
 /** "±1" (Rate: straight steps), "±3" (Note: scale steps or semitones), "±48%", Place "+30%". */
