@@ -20,6 +20,7 @@ import {
   CHORD_CATEGORIES,
   CHORD_LIBRARY,
   type ControlEvent,
+  type GlobalLfos,
   LANE_SHAPES,
   LANE_SHAPE_ORDERS,
 } from "@netcomposer/nc-notes";
@@ -35,7 +36,7 @@ import {
   windowText,
 } from "./catcher";
 import { type ClockLike, followClock } from "./clock-follow";
-import { Driver, type LaneSpec, type Sent, TICK_MS, type TransportLike } from "./driver";
+import { AHEAD_S, Driver, type LaneSpec, type Sent, TICK_MS, type TransportLike } from "./driver";
 import {
   DRONE_FILTERS,
   RATE_SNAPS,
@@ -47,6 +48,24 @@ import {
   rateText,
   sendText,
 } from "./drone";
+import {
+  DRONE_MOD_KEYS,
+  type DroneMod,
+  type DroneModKey,
+  type DroneSource,
+  type DroneSourcesNow,
+  LFO_SOURCES,
+  PER_NOTE,
+  depthText,
+  droneOpens,
+  droneSourceName,
+  insertModKey,
+  isLfo,
+  lfoUses,
+  modBand,
+  modOffset,
+  setDroneMod,
+} from "./drone-mod";
 import { chainShape, dialToSlider, sliderToDial } from "./inserts";
 import { Keys, type PlayedLike } from "./keys";
 import {
@@ -211,6 +230,183 @@ const driver = new Driver({
   onSteps: (played, until) => catchFrom(played, until),
 });
 
+// ---- the Drone's Mod lines (drone-mod.ts; Peter, 2026-12-02, "VANE — Drone modulation", approved as drawn)
+
+/** The Studio's Global LFOs (null: standalone, or a Studio without them). */
+let globalLfos: GlobalLfos | null = (() => {
+  try {
+    return host?.globalLfos?.() ?? null;
+  } catch {
+    return null;
+  }
+})();
+host?.onGlobalLfos?.((next) => {
+  globalLfos = next;
+  for (const o of document.querySelectorAll<HTMLOptionElement>("option[data-lfo]"))
+    o.textContent = droneSourceName(o.value as DroneSource, globalLfos);
+});
+/** Shared time (s) as the Studio's AudioContext time, where the Global LFOs' Hz run. */
+function audioSeconds(at: number): number {
+  const ctx = host?.ctx;
+  return ctx ? ctx.currentTime + (at - sharedNow()) : at;
+}
+function bpmAt(t: TransportLike, beat: number): number {
+  const d = t.timeAt(beat + 1) - t.timeAt(beat);
+  return d > 0 && Number.isFinite(d) ? 60 / d : 120;
+}
+/** Where every Mod source is at shared time `at` (on beat `beat`). */
+function sourcesAt(beat: number, at: number): DroneSourcesNow {
+  return {
+    lfos: globalLfos,
+    beat,
+    seconds: audioSeconds(at),
+    bpm: bpmAt(transport(), beat),
+    values: sourceValues(),
+  };
+}
+const sourcesNow = (ahead = 0): DroneSourcesNow => {
+  const at = sharedNow() + ahead;
+  return sourcesAt(transport().beatAt(at), at);
+};
+/** A Drone as it plays: each slider moved by its Mod line, never past its ends. Note moves in its own units. */
+function droneMoved(l: LaneState, at: DroneSourcesNow): LaneState {
+  const m = l.mods;
+  if (!Object.keys(m).length) return l;
+  const mv = (k: DroneModKey, base: number) => (m[k] ? moved(base, modOffset(m[k], at)) : base);
+  return {
+    ...l,
+    rate: mv("rate", l.rate),
+    note: m.note ? Math.max(-1, Math.min(1, l.note + modOffset(m.note, at))) : l.note,
+    gate: mv("gate", l.gate),
+    level: mv("level", l.level),
+    cutoff: mv("cutoff", l.cutoff),
+    reso: mv("reso", l.reso),
+    reverb: mv("reverb", l.reverb),
+    delay: mv("delay", l.delay),
+  };
+}
+const perNote = (l: LaneState) => PER_NOTE.some((k) => !!l.mods[k]);
+const smoothKeys = (l: LaneState) =>
+  Object.keys(l.mods).filter((k) => !(PER_NOTE as readonly string[]).includes(k));
+
+/** The Drones whose Filter, Sends or Inserts the Mod is moving now (by id, as last seen), to set back on Stop. */
+const modsLive = new Map<number, LaneState>();
+const lastPush = new Map<string, { v: number; at: number }>();
+function due(key: string, v: number, gapMs: number, eps: number): boolean {
+  const now = performance.now();
+  const last = lastPush.get(key);
+  if (last && (now - last.at < gapMs || Math.abs(last.v - v) < eps)) return false;
+  lastPush.set(key, { v, at: now });
+  return true;
+}
+/** Each tick while the Drone plays: its Filter (a little ahead), Sends and Inserts where the Mod has them now. */
+function driveDroneMods(): void {
+  const t = transport();
+  const running = t.running && driver.playing;
+  const seen = new Set<number>();
+  for (const l of state.lanes) {
+    if (l.kind !== "drone") continue;
+    seen.add(l.id);
+    const keys = smoothKeys(l);
+    if (!running || !l.target || !keys.length) {
+      const was = modsLive.get(l.id);
+      if (was) {
+        modsLive.delete(l.id);
+        restoreDrone(was);
+      }
+      continue;
+    }
+    modsLive.set(l.id, l);
+    if (l.mods.cutoff || l.mods.reso) {
+      const at = sharedNow() + AHEAD_S;
+      const p = droneMoved(l, sourcesAt(t.beatAt(at), at));
+      if (due(`${l.id}|filter`, p.cutoff * 1000 + p.reso, 40, 0.002)) pushFilter(p, t.beatAt(at));
+    }
+    const now = sourcesNow();
+    if (l.mods.reverb || l.mods.delay) {
+      const p = droneMoved(l, now);
+      if (due(`${l.id}|sends`, p.reverb * 1000 + p.delay, 50, 0.003)) pushSends(p);
+    }
+    const ins = keys.filter((k) => k.startsWith("ins:"));
+    if (ins.length && host?.setMixInsert) {
+      const list = insertsOf(l) ?? [];
+      for (const k of ins) {
+        const line = l.mods[k];
+        const d = dialFor(list, k);
+        if (!d || d.options?.length) continue;
+        const base = line.base ?? dialToSlider(d, d.value);
+        const v = moved(base, modOffset(line, now));
+        if (!due(`${l.id}|${k}`, v, 50, 0.003)) continue;
+        const [ref, key] = k.slice(4).split("|");
+        try {
+          host.setMixInsert(l.target, ref, key, sliderToDial(d, v));
+        } catch {
+          // an older Studio
+        }
+      }
+    }
+  }
+  for (const [id, was] of modsLive)
+    if (!seen.has(id)) {
+      modsLive.delete(id);
+      restoreDrone(was);
+    }
+}
+function dialFor(list: readonly StudioInsert[], k: string): StudioInsertDial | null {
+  const [ref, key] = k.slice(4).split("|");
+  return list.find((i) => i.ref === ref)?.dials.find((d) => d.key === key) ?? null;
+}
+/** The Mod stopped moving a Drone: its Filter, Sends and Inserts back where they are set. */
+function restoreDrone(l: LaneState): void {
+  for (const k of [...lastPush.keys()]) if (k.startsWith(`${l.id}|`)) lastPush.delete(k);
+  pushDrone(l);
+  if (!l.target || !host?.setMixInsert) return;
+  const list = insertsOf(l) ?? [];
+  for (const [k, line] of Object.entries(l.mods)) {
+    if (!k.startsWith("ins:") || line.base === undefined) continue;
+    const d = dialFor(list, k);
+    const [ref, key] = k.slice(4).split("|");
+    if (d)
+      try {
+        host.setMixInsert(l.target, ref, key, sliderToDial(d, line.base));
+      } catch {
+        // an older Studio
+      }
+  }
+}
+/** The Global LFOs the Mod lines pick, for the LFO module's "Used by". */
+let usesKey = "";
+function reportUses(): void {
+  if (!host?.reportLfoUse) return;
+  const uses = state.lanes.flatMap((l) =>
+    l.kind === "drone" ? lfoUses(l.mods, (k) => `${laneLabel(state, l)} · ${modKeyName(k)}`) : [],
+  );
+  const key = JSON.stringify(uses);
+  if (key === usesKey) return;
+  usesKey = key;
+  try {
+    host.reportLfoUse(uses);
+  } catch {
+    // an older Studio
+  }
+}
+const MOD_KEY_NAMES: Record<DroneModKey, string> = {
+  rate: "Rate",
+  note: "Note",
+  gate: "Gate",
+  cutoff: "Cutoff",
+  reso: "Resonance",
+  reverb: "Reverb",
+  delay: "Delay",
+  level: "Level",
+};
+function modKeyName(k: string): string {
+  if ((DRONE_MOD_KEYS as readonly string[]).includes(k)) return MOD_KEY_NAMES[k as DroneModKey];
+  const sel = state.lanes.find((l) => l.id === state.selected);
+  const d = sel ? dialFor(insertsOf(sel) ?? [], k) : null;
+  return d ? d.label : "Insert";
+}
+
 /** The Studio's instances a lane can play (not VANE itself, not layer-only ones). */
 function targets(): StudioNotesTarget[] {
   try {
@@ -246,6 +442,14 @@ function syncDriver(): void {
       level: gainFromFader(l.level),
       quiet: state.catcher.silent,
       settings: laneSettings(playing, keys.notes(l.keysFrom, l.hold)),
+      ...(l.kind === "drone" && perNote(l)
+        ? {
+            modulate: (beat: number) => {
+              const p = droneMoved(l, sourcesAt(beat, transport().timeAt(beat)));
+              return { settings: laneSettings(p, []), level: gainFromFader(p.level) };
+            },
+          }
+        : {}),
     };
   });
   // The Harvest arp: lane 0, never in the weave, playing the latest catch (catchFrom).
@@ -329,6 +533,7 @@ function apply(next: VaneState, rebuild = true): void {
   state = next;
   save();
   sync();
+  reportUses();
   if (rebuild) paint();
 }
 const lane = (id: number) => state.lanes.find((l) => l.id === id)!;
@@ -945,10 +1150,10 @@ function droneSummary(l: LaneState): string {
 
 /** The Drone's filter, as its instrument's own knobs (param controls at the beat now; ASTRID applies them as it plays). */
 let paramSerial = 0;
-function pushFilter(l: LaneState): void {
+function pushFilter(l: LaneState, at?: number): void {
   if (l.kind !== "drone" || !l.target || !source?.sendControls) return;
   const t = transport();
-  const beat = t.running ? t.beatAt(sharedNow()) : Math.max(0, t.beatAt(sharedNow()));
+  const beat = at ?? (t.running ? t.beatAt(sharedNow()) : Math.max(0, t.beatAt(sharedNow())));
   const events: ControlEvent[] = filterParams(l.filter, l.cutoff, l.reso).map((p) => ({
     type: "param",
     id: `drone-${l.id}-${++paramSerial}`,
@@ -993,8 +1198,183 @@ function snapToggles<T extends string>(
   );
 }
 
+// ---- a Drone slider's Mod line: Source and Depth under it; a grey band (the swing) and a tick (now) on it
+
+interface ModReadout {
+  lane: number;
+  key: string;
+  slider: HTMLElement;
+  band: HTMLElement;
+  tick: HTMLElement;
+  /** Where the slider is set (0–1 on the slider). */
+  base: () => number;
+  /** The slider's readout for a place. */
+  format: (v: number) => string;
+  /** Note: its Mod moves in note units (−1…1), half the slider's travel. */
+  half?: boolean;
+}
+const modReadouts = new Map<string, ModReadout>();
+
+function modSourceOptions(key: string, picked: DroneSource) {
+  const out: { value: string; label: string; group?: string; lfo?: true }[] = [
+    { value: "off", label: "Off" },
+  ];
+  const hasLfos = !!host?.globalLfos;
+  for (const s of LFO_SOURCES)
+    if (hasLfos || picked === s)
+      out.push({
+        value: s,
+        label: hasLfos
+          ? droneSourceName(s, globalLfos)
+          : `${droneSourceName(s, null)} (Studio only)`,
+        group: "Global · the Studio's",
+        lfo: true,
+      });
+  for (const s of ARIA_SOURCES) out.push({ value: s, label: SOURCE_NAMES[s], group: "ARIA" });
+  for (const s of PLACE_SOURCES)
+    if (droneOpens(s, key)) out.push({ value: s, label: SOURCE_NAMES[s], group: "Place" });
+  return out;
+}
+
+/**
+ * `slider` with its Mod line under it (or alone, Mod hidden). `base`: where the slider is set; `steps`: Note's scale
+ * steps or semitones (Depth snaps to them); Rate's Depth snaps to straight rates (sixths of its travel) unless Free.
+ */
+function withMod(
+  l: LaneState,
+  key: string,
+  slider: HTMLElement,
+  base: () => number,
+  format: (v: number) => string,
+  opts: { half?: boolean; steps?: number; rateFree?: boolean } = {},
+): HTMLElement {
+  if (!l.modShow) return slider;
+  const id = l.id;
+  const line = l.mods[key];
+  const band = h("span", { class: "vane-mod-band", "aria-hidden": "true" });
+  const tick = h("span", { class: "vane-mod-tick", "aria-hidden": "true" });
+  slider.classList.add("vane-mod-host");
+  slider.append(band, tick);
+  modReadouts.set(key, { lane: id, key, slider, band, tick, base, format, half: opts.half });
+  const src = line?.src ?? "off";
+  const sel = h("select", {
+    class: "nc-select vane-mod-src",
+    "aria-label": `${modKeyLabel(key)} modulation source`,
+    "data-vane": `mod-${key}`,
+  }) as HTMLSelectElement;
+  let group: HTMLOptGroupElement | null = null;
+  for (const o of modSourceOptions(key, src)) {
+    const opt = h("option", { value: o.value }, o.label);
+    if (o.lfo) opt.dataset.lfo = "";
+    if (o.group && (group as HTMLOptGroupElement | null)?.label !== o.group) {
+      group = h("optgroup", { label: o.group });
+      sel.append(group);
+    } else if (!o.group) group = null;
+    (group ?? sel).append(opt);
+  }
+  sel.value = src;
+  sel.addEventListener("change", () => {
+    const cur = lane(id);
+    const pick = sel.value as DroneSource;
+    const fresh = !cur.mods[key] && key.startsWith("ins:") ? { base: base() } : {};
+    const was = cur.mods[key];
+    setLane(id, { mods: setDroneMod(cur.mods, key, { src: pick, ...fresh }) });
+    if (pick === "off" && was) restoreDrone({ ...cur, mods: { [key]: was } });
+  });
+  const depthOut = h(
+    "span",
+    { class: "vane-mono vane-mod-depth" },
+    line ? depthText(key, line, opts.steps) : "—",
+  );
+  const row = h(
+    "div",
+    { class: "vane-mod-line" },
+    h("span", { class: "vane-mod-label" }, "Mod"),
+    sel,
+    depthOut,
+  );
+  if (!line) return h("div", { class: "vane-mod-cell" }, slider, row);
+  const snap = (d: number) => {
+    if (key === "rate" && !opts.rateFree) return Math.round(d * 6) / 6;
+    if (key === "note" && opts.steps) return Math.round(d * opts.steps) / opts.steps;
+    return Math.abs(d) < 0.01 ? 0 : d;
+  };
+  const depth = catchSlider(
+    `mod-${id}-${key}-depth`,
+    "Depth",
+    (line.depth + 1) / 2,
+    3,
+    (v) => {
+      const cur = lane(id).mods[key];
+      return cur ? depthText(key, { ...cur, depth: snap(v * 2 - 1) }, opts.steps) : "—";
+    },
+    (v) => {
+      const cur = lane(id);
+      const d = snap(v * 2 - 1);
+      setLane(id, { mods: setDroneMod(cur.mods, key, { depth: d }) }, false);
+      const now = lane(id).mods[key];
+      depthOut.textContent = now ? depthText(key, now, opts.steps) : "—";
+    },
+  );
+  depth.classList.add("vane-bipolar", "vane-mod-depth-slider");
+  return h("div", { class: "vane-mod-cell" }, slider, row, depth);
+}
+function modKeyLabel(key: string): string {
+  return (DRONE_MOD_KEYS as readonly string[]).includes(key)
+    ? MOD_KEY_NAMES[key as DroneModKey]
+    : modKeyName(key);
+}
+
+/** Each frame: the bands where each Mod line may swing its slider, and (playing) the tick where it is now. */
+function paintModBands(withText: boolean): void {
+  if (!modReadouts.size) return;
+  const t = transport();
+  const playing = t.running && driver.playing;
+  const now = playing ? sourcesNow() : null;
+  for (const r of modReadouts.values()) {
+    const l = state.lanes.find((x) => x.id === r.lane);
+    const line = l?.mods[r.key];
+    const input = r.slider.querySelector<HTMLInputElement>("input[type=range]");
+    if (!l || !line || !input || !r.slider.isConnected) {
+      r.band.hidden = true;
+      r.tick.hidden = true;
+      continue;
+    }
+    const base = r.base();
+    const scaled: DroneMod = r.half ? { ...line, depth: line.depth / 2 } : line;
+    const [lo, hi] = modBand(scaled, base);
+    const inset = 6;
+    const w = Math.max(1, input.offsetWidth - inset * 2);
+    const x0 = input.offsetLeft + inset;
+    const mid = input.offsetTop + input.offsetHeight / 2;
+    r.band.hidden = false;
+    r.band.style.left = `${x0 + lo * w}px`;
+    r.band.style.width = `${Math.max(2, (hi - lo) * w)}px`;
+    r.band.style.top = `${mid - 3}px`;
+    if (!now) {
+      r.tick.hidden = true;
+      if (withText) {
+        const out = r.slider.querySelector(".nc-readout");
+        const text = r.format(base);
+        if (out && out.textContent !== text) out.textContent = text;
+      }
+      continue;
+    }
+    const off = modOffset(scaled, now);
+    const v = Math.max(0, Math.min(1, base + off));
+    r.tick.hidden = false;
+    r.tick.style.left = `${x0 + v * w - 1}px`;
+    r.tick.style.top = `${mid - 7}px`;
+    if (withText) {
+      const out = r.slider.querySelector(".nc-readout");
+      if (out) out.textContent = `${r.format(base)} · now ${r.format(v)}`;
+    }
+  }
+}
+
 function paintDronePanel(l: LaneState): void {
   const id = l.id;
+  modReadouts.clear();
   const set = (patch: Partial<LaneState>, rebuild = true) => setLane(id, patch, rebuild);
   const scale = SCALES.find((x) => x.id === l.droneScale);
   const nowNote = h("span", { class: "vane-mono" });
@@ -1093,6 +1473,35 @@ function paintDronePanel(l: LaneState): void {
     set({ delay: v }, false);
     pushSends(lane(id));
   });
+  const level = catchSlider("drone-level", "Level", l.level, 6, levelText, (v) => {
+    set({ level: v }, false);
+    const row = document.getElementById(`lane-${id}-level`) as HTMLInputElement | null;
+    if (row) {
+      row.value = String(v);
+      const field = row.closest<HTMLElement>(".nc-field");
+      if (field) paintFill(field, v);
+      const out = field?.querySelector(".nc-readout");
+      if (out) out.textContent = levelText(v);
+    }
+  });
+  level.classList.add("vane-level");
+  const rateShort = (v: number) => {
+    const snap = lane(id).rateSnap;
+    return rateText(droneInterval(v, snap), snap).split(" · ")[0];
+  };
+  const noteShort = (v: number) => noteName(droneNote({ ...lane(id), note: v * 2 - 1 }));
+  const cutText = (v: number) =>
+    lane(id).filter === "off" ? "open" : hzText(cutoffHz(lane(id).filter, v));
+  const scaleSteps = l.noteSnap === "scale" && l.droneScale ? 7 : 12;
+  const modded = Object.keys(l.mods).length;
+  const modToggle = h(
+    "span",
+    { class: "vane-mod-show" },
+    h("span", { class: "vane-label vane-sub" }, "Mod"),
+    quietToggle("Show", l.modShow, "mod-show", () => set({ modShow: true })),
+    quietToggle("Hide", !l.modShow, "mod-hide", () => set({ modShow: false })),
+    h("span", { class: "vane-sub vane-mod-count" }, modded ? `${modded} moving` : "none moving"),
+  );
   const target = l.target ? targetName(l.target) : null;
   const canSend = !!host?.setMixSends;
   const canFilter = !!source?.sendControls && !!l.target && /^astrid-synth/.test(l.target);
@@ -1107,6 +1516,7 @@ function paintDronePanel(l: LaneState): void {
         "The key's root on every step, at the Studio's tempo: a note beat.",
       ),
       h("span", { class: "vane-detail-gap" }),
+      modToggle,
       ...(undo
         ? [
             h("span", { class: "vane-sub" }, undo.label),
@@ -1137,13 +1547,18 @@ function paintDronePanel(l: LaneState): void {
       h(
         "div",
         { class: "vane-drone-col" },
-        rate,
+        withMod(l, "rate", rate, () => lane(id).rate, rateShort, {
+          rateFree: l.rateSnap === "free",
+        }),
         snapToggles(RATE_SNAPS, l.rateSnap, (v) => set({ rateSnap: v }), "rate-snap"),
       ),
       h(
         "div",
         { class: "vane-drone-col" },
-        note,
+        withMod(l, "note", note, () => (lane(id).note + 1) / 2, noteShort, {
+          half: true,
+          steps: scaleSteps,
+        }),
         scale
           ? snapToggles(
               [
@@ -1156,7 +1571,17 @@ function paintDronePanel(l: LaneState): void {
             )
           : h("span", { class: "vane-sub" }, "Chromatic (no scale)"),
       ),
-      h("div", { class: "vane-drone-col" }, gate),
+      h(
+        "div",
+        { class: "vane-drone-col" },
+        withMod(
+          l,
+          "gate",
+          gate,
+          () => lane(id).gate,
+          (v) => `${Math.round(10 + v * 90)}%`,
+        ),
+      ),
     ),
     h(
       "div",
@@ -1185,8 +1610,8 @@ function paintDronePanel(l: LaneState): void {
               : "Choose an instrument for the Drone.",
         ),
       ),
-      cutoff,
-      reso,
+      withMod(l, "cutoff", cutoff, () => lane(id).cutoff, cutText),
+      withMod(l, "reso", reso, () => lane(id).reso, pct),
       h("div", {}),
     ),
     h(
@@ -1206,9 +1631,9 @@ function paintDronePanel(l: LaneState): void {
               : "Choose an instrument for the Drone.",
         ),
       ),
-      reverb,
-      delay,
-      h("div", {}),
+      withMod(l, "reverb", reverb, () => lane(id).reverb, sendText),
+      withMod(l, "delay", delay, () => lane(id).delay, sendText),
+      withMod(l, "level", level, () => lane(id).level, levelText),
     ),
     ...insertsSection(l),
   );
@@ -1341,6 +1766,9 @@ function insertDial(l: LaneState, ins: StudioInsert, d: StudioInsertDial, i: num
     () => text,
     (p) => {
       insertDragging = key;
+      const mk = insertModKey(ins.ref, d.key);
+      const cur = lane(l.id);
+      if (cur.mods[mk]) setLane(l.id, { mods: setDroneMod(cur.mods, mk, { base: p }) }, false);
       const got = send(sliderToDial(d, p));
       if (got) text = got.text;
       const out = el.querySelector(".nc-readout");
@@ -1352,7 +1780,17 @@ function insertDial(l: LaneState, ins: StudioInsert, d: StudioInsertDial, i: num
     },
   );
   insertReadouts.set(key, { slider: el, select: null, dial: d });
-  return el;
+  const mk = insertModKey(ins.ref, d.key);
+  const unit = d.text.replace(/^[−+\-\d.,\s]+/, "").trim();
+  const places = d.step && d.step >= 1 ? 0 : d.step && d.step >= 0.1 ? 1 : 2;
+  const fmt = (p: number) => `${sliderToDial(d, p).toFixed(places)}${unit ? ` ${unit}` : ""}`;
+  return withMod(
+    lane(l.id),
+    mk,
+    el,
+    () => lane(l.id).mods[mk]?.base ?? dialToSlider(d, d.value),
+    fmt,
+  );
 }
 let dragTimer = 0;
 
@@ -1376,6 +1814,12 @@ function insertsMoved(instance: string): void {
         continue;
       }
       if (!r.slider || r.dial.value === d.value) continue;
+      // A dial the Mod moves keeps its place as set; a hand on the strip while it rests sets a new one.
+      const mk = insertModKey(ins.ref, d.key);
+      if (l.mods[mk]) {
+        if (modsLive.has(l.id)) continue;
+        setLane(l.id, { mods: setDroneMod(l.mods, mk, { base: dialToSlider(d, d.value) }) }, false);
+      }
       r.dial.value = d.value;
       const input = r.slider.querySelector<HTMLInputElement>("input[type=range]");
       if (input) input.value = String(dialToSlider(d, d.value));
@@ -2455,7 +2899,9 @@ host?.onPlayed?.((source, events) => {
 window.setInterval(() => {
   modTick();
   driver.pump();
+  driveDroneMods();
 }, TICK_MS);
+reportUses();
 syncWants();
 host?.onSituationSources?.(() => {
   wantsKey = "";
@@ -2471,8 +2917,10 @@ window.addEventListener("storage", (e) => {
 if (place.on) locate();
 let lastStatus = 0;
 const frame = (ts: number) => {
-  if (view === "lanes") drawWeave();
-  else if (view === "catch") drawCatch();
+  if (view === "lanes") {
+    drawWeave();
+    paintModBands(ts - lastStatus > 250);
+  } else if (view === "catch") drawCatch();
   if (ts - lastStatus > 250) {
     lastStatus = ts;
     paintStatus();

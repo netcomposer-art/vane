@@ -5,7 +5,13 @@
  *
  * Trimmed from CALLIOPE's studio-host.ts (the same bridge, the parts VANE uses).
  */
-import type { ControlEvent, NoteEvent, NotesOffReason, TargetRole } from "@netcomposer/nc-notes";
+import type {
+  ControlEvent,
+  GlobalLfos,
+  NoteEvent,
+  NotesOffReason,
+  TargetRole,
+} from "@netcomposer/nc-notes";
 import type { SituationWants } from "@netcomposer/nc-situation";
 import type { ClockLike } from "./clock-follow";
 
@@ -93,6 +99,13 @@ export interface StudioHost {
     value: number,
   ): { value: number; text: string } | null;
   onMixInserts?(listener: (instance: string) => void): () => void;
+  /** The Studio's AudioContext: the Global LFOs' Hz run on its time. */
+  readonly ctx?: AudioContext;
+  /** The Studio's four Global LFOs (nc-notes global-lfo.ts), as set in the LFO module; absent on older Studios. */
+  globalLfos?(): GlobalLfos;
+  onGlobalLfos?(listener: (lfos: GlobalLfos) => void): () => void;
+  /** Which Global LFOs VANE's Mod lines pick, for the LFO module's "Used by". */
+  reportLfoUse?(uses: { lfo: number; label: string }[]): void;
 }
 
 /** Who started the Studio's clock (nc-studio play-owner.ts): an instrument's own Play plays it alone. */

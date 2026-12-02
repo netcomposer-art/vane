@@ -24,6 +24,7 @@ import {
   droneLaneSettings,
   droneMidi,
 } from "./drone";
+import { type DroneMods, sanitizeDroneMods } from "./drone-mod";
 import { DEFAULT_MOD, type ModState, sanitizeMod } from "./mod";
 
 export const STORAGE_BASE = "netcomposer.vane.state.v1";
@@ -121,6 +122,9 @@ export interface LaneState {
   /** The instrument's Mix sends, 0–1 of the way from off to 0 dB: A · Reverb, B · Delay. */
   reverb: number;
   delay: number;
+  /** Drone: its Mod lines by slider (drone-mod.ts), and whether they show. */
+  mods: DroneMods;
+  modShow: boolean;
 }
 
 export interface VaneState {
@@ -270,6 +274,8 @@ export const DRONE_DEFAULTS = {
   reso: 0.2,
   reverb: 0.75,
   delay: 0.6,
+  mods: {} as DroneMods,
+  modShow: true,
 };
 export function defaultDrone(id: number, target: string | null = null): LaneState {
   return { ...defaultLane(id, target), kind: "drone", octave: 2, gate: 0.5, ...DRONE_DEFAULTS };
@@ -336,6 +342,8 @@ function sanitizeLane(raw: unknown, fallbackId: number): LaneState {
     reso: num(r.reso, 0, 1, DRONE_DEFAULTS.reso),
     reverb: num(r.reverb, 0, 1, DRONE_DEFAULTS.reverb),
     delay: num(r.delay, 0, 1, DRONE_DEFAULTS.delay),
+    mods: sanitizeDroneMods(r.mods),
+    modShow: r.modShow !== false,
   };
 }
 
