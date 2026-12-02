@@ -9,6 +9,27 @@ import type { ControlEvent, NoteEvent, NotesOffReason, TargetRole } from "@netco
 import type { SituationWants } from "@netcomposer/nc-situation";
 import type { ClockLike } from "./clock-follow";
 
+/** One Insert (Hack) on a channel, as the Studio hands it over. */
+export interface StudioInsert {
+  ref: string;
+  type: string;
+  label: string;
+  bypass: boolean;
+  dials: StudioInsertDial[];
+}
+export interface StudioInsertDial {
+  key: string;
+  label: string;
+  min: number;
+  max: number;
+  step: number | null;
+  value: number;
+  text: string;
+  options?: { value: number; label: string }[];
+  more?: true;
+  log?: true;
+}
+
 /** How VANE plays one target. */
 export interface StudioNotesTargetSetting {
   role: TargetRole;
@@ -63,6 +84,15 @@ export interface StudioHost {
   /** An instrument's Mix sends (A · Reverb, B · Delay), 0–1 from off to 0 dB; null: no strip. */
   mixSends?(instance: string): { a: number; b: number } | null;
   setMixSends?(instance: string, sends: { a?: number; b?: number }): void;
+  /** An instrument's Inserts in the Mix (its channel's Hacks): every effect, every dial (nc-studio ModuleInsert). */
+  mixInserts?(instance: string): StudioInsert[] | null;
+  setMixInsert?(
+    instance: string,
+    ref: string,
+    key: string,
+    value: number,
+  ): { value: number; text: string } | null;
+  onMixInserts?(listener: (instance: string) => void): () => void;
 }
 
 /** Who started the Studio's clock (nc-studio play-owner.ts): an instrument's own Play plays it alone. */
