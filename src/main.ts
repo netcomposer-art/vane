@@ -1387,7 +1387,8 @@ function paintModBands(withText: boolean): void {
     r.tick.style.top = `${mid - 7}px`;
     if (withText) {
       const out = r.slider.querySelector(".nc-readout");
-      if (out) out.textContent = `${r.format(base)} · now ${r.format(v)}`;
+      const text = `${r.format(base)} · now ${r.format(v)}`;
+      if (out && out.textContent !== text) out.textContent = text;
     }
   }
 }
@@ -2939,7 +2940,7 @@ let lastStatus = 0;
 const frame = (ts: number) => {
   if (view === "lanes") {
     drawWeave();
-    paintModBands(ts - lastStatus > 250);
+    paintModBands(true);
   } else if (view === "catch") drawCatch();
   if (ts - lastStatus > 250) {
     lastStatus = ts;
