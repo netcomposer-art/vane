@@ -23,6 +23,8 @@ import {
   type GlobalLfos,
   LANE_SHAPES,
   LANE_SHAPE_ORDERS,
+  lfoSummary,
+  lfoValue,
 } from "@netcomposer/nc-notes";
 import { parseSituationMessage } from "@netcomposer/nc-situation";
 import { createSlider } from "@netcomposer/nc-ui";
@@ -54,14 +56,12 @@ import {
   type DroneModKey,
   type DroneSource,
   type DroneSourcesNow,
-  LFO_SOURCES,
   PER_NOTE,
   depthText,
   droneOpens,
   droneSourceName,
   droneSourceShort,
   insertModKey,
-  isLfo,
   lfoUses,
   modBand,
   modOffset,
@@ -72,6 +72,8 @@ import { Keys, type PlayedLike } from "./keys";
 import {
   ARIA_SOURCES,
   type AriaSource,
+  LFO_SOURCES,
+  type LfoSource,
   MOD_EVENTS,
   MOD_RESPONSES,
   MOD_SOURCES,
@@ -82,7 +84,9 @@ import {
   SOURCE_NAMES,
   type SourceValues,
   ariaValue,
+  isLfo,
   isPlace,
+  lfoIndex,
   moved,
   offsets,
   opens,
@@ -382,6 +386,17 @@ function reportUses(): void {
   const uses = state.lanes.flatMap((l) =>
     l.kind === "drone" ? lfoUses(l.mods, (k) => `${laneLabel(state, l)} · ${modKeyName(k)}`) : [],
   );
+  const m = state.mod;
+  const to = m.lane === null ? "All lanes" : laneLabel(state, lane(m.lane) ?? state.lanes[0]);
+  for (const s of LFO_SOURCES) {
+    const row = m.amounts[s];
+    const keys = row ? SLIDERS.filter((k) => row[k]) : [];
+    if (keys.length)
+      uses.push({
+        lfo: lfoIndex(s),
+        label: `Modulation · ${to} · ${keys.map((k) => k[0].toUpperCase() + k.slice(1)).join(", ")}`,
+      });
+  }
   const key = JSON.stringify(uses);
   if (key === usesKey) return;
   usesKey = key;
@@ -517,6 +532,8 @@ function catchFrom(played: readonly Sent[], until: number): void {
 
 /** Live slider offsets per lane (smoothed toward the modulation's target). */
 const live = new Map<number, Partial<Record<SliderKey, number>>>();
+/** ARIA's and Place's part of `live`, as smoothed or held (the Global LFOs' part is added as it is). */
+const liveSlow = new Map<number, Partial<Record<SliderKey, number>>>();
 /** Tell the bus which instruments VANE plays, and the driver what each lane is. */
 function sync(): void {
   syncDriver();
@@ -2395,6 +2412,16 @@ function turnPlace(on: boolean): void {
 
 function sourceValues(): SourceValues {
   const v: SourceValues = {};
+  if (globalLfos) {
+    const t = transport();
+    const at = sharedNow();
+    const beat = t.beatAt(at);
+    for (const s of LFO_SOURCES) {
+      const i = lfoIndex(s);
+      const l = globalLfos.lfos[i];
+      if (l) v[s] = lfoValue(l, i, { beat, seconds: audioSeconds(at), bpm: bpmAt(t, beat) });
+    }
+  }
   for (const s of ARIA_SOURCES) v[s] = ariaValue(s, aria[s]);
   if (place.on && where) Object.assign(v, placeValues(where, place.amount / 100));
   return v;
@@ -2417,7 +2444,9 @@ function modTick(): void {
   lastTick = now;
   const bar = studioBar();
   const m = state.mod;
-  let target = offsets(m, sourceValues());
+  const values = sourceValues();
+  let target = offsets(m, values, "situation");
+  const fast = offsets(m, values, "lfo");
   if (m.response === "bar") {
     if (bar !== heldBar) held = target;
     target = held;
@@ -2435,8 +2464,10 @@ function modTick(): void {
   let changed = false;
   for (const l of state.lanes) {
     const on = m.lane === null || m.lane === l.id;
-    const cur = live.get(l.id) ?? {};
+    const cur = liveSlow.get(l.id) ?? {};
+    const was = live.get(l.id) ?? {};
     const next: Partial<Record<SliderKey, number>> = {};
+    const total: Partial<Record<SliderKey, number>> = {};
     for (const k of SLIDERS) {
       let t = on ? (target[k] ?? 0) : 0;
       if (k === "accent" && on && accentBar !== null && bar === accentBar) t = 1;
@@ -2445,9 +2476,14 @@ function modTick(): void {
         m.response === "smooth" && !(k === "accent" && accentBar === bar) ? smooth(c, t, dt) : t;
       const v = Math.abs(n) < 1e-4 ? 0 : n;
       if (v) next[k] = v;
-      if (Math.abs(v - c) > 1e-3 || (v === 0 && c !== 0)) changed = true;
+      const sum = Math.max(-0.5, Math.min(0.5, v + (on ? (fast[k] ?? 0) : 0)));
+      const all = Math.abs(sum) < 1e-4 ? 0 : sum;
+      if (all) total[k] = all;
+      const before = was[k] ?? 0;
+      if (Math.abs(all - before) > 1e-3 || (all === 0 && before !== 0)) changed = true;
     }
-    live.set(l.id, next);
+    liveSlow.set(l.id, next);
+    live.set(l.id, total);
   }
   if (accentBar !== null && bar !== null && bar > accentBar) accentBar = null;
   if (changed) syncDriver();
@@ -2521,6 +2557,22 @@ function paintModLive(): void {
     );
     set("character", (field(where, 1) + 1) / 2, signed(v.character));
   } else for (const k of PLACE_SOURCES) set(k, null, "");
+  const lv = globalLfos ? sourceValues() : {};
+  for (const k of LFO_SOURCES) {
+    const x = lv[k];
+    set(k, x === undefined || x === null ? null : (x + 1) / 2, signed(x ?? 0));
+  }
+  if (lfoHead)
+    lfoHead.textContent = !host?.globalLfos ? "Open VANE in the Studio" : "Set in the LFO module";
+  for (const [k, el] of lfoNames) el.textContent = lfoRowName(k);
+}
+let lfoHead: HTMLElement | null = null;
+const lfoNames = new Map<LfoSource, HTMLElement>();
+/** "LFO 1 · Sine 0.25 Hz". */
+function lfoRowName(k: LfoSource): string {
+  const i = lfoIndex(k);
+  const l = globalLfos?.lfos[i];
+  return l ? `LFO ${i + 1} · ${lfoSummary(l)}` : `LFO ${i + 1}`;
 }
 function ariaLine(): string {
   const name = ariaName();
@@ -2703,6 +2755,25 @@ function paintMod(): void {
       "Your place colours how the lanes are played, never what they play: the notes and rhythms stay the score. It belongs to your browser, never to a song or a link.",
     ),
   );
+  // Global LFOs (the Studio's; Peter, 2026-12-02)
+  lfoHead = h("span", { class: "vane-sub" }, "");
+  lfoNames.clear();
+  const lfoBlock = h(
+    "div",
+    { class: "vane-src", "data-vane": "global-lfos" },
+    sourceHead("Global LFOs", lfoHead),
+    ...LFO_SOURCES.map((k) => {
+      const row = meterRow(k, lfoRowName(k));
+      const name = row.querySelector<HTMLElement>(".vane-meter-name");
+      if (name) lfoNames.set(k, name);
+      return row;
+    }),
+    h(
+      "p",
+      { class: "vane-note" },
+      "The Studio's four LFOs, in phase in every instrument. They move the lanes as they are shaped: never smoothed or held.",
+    ),
+  );
   // Moves
   const applies = select(
     "vane-applies",
@@ -2727,15 +2798,15 @@ function paintMod(): void {
       "div",
       {
         class: "vane-mod-grid vane-mod-row",
-        "data-group": isPlace(src) ? "place" : "aria",
-        "data-first": String(src === PLACE_SOURCES[0]),
+        "data-group": isPlace(src) ? "place" : isLfo(src) ? "lfo" : "aria",
+        "data-first": String(src === PLACE_SOURCES[0] || src === LFO_SOURCES[0]),
       },
       h(
         "span",
         { class: "vane-mod-name" },
         SOURCE_NAMES[src],
         " ",
-        h("span", { class: "vane-sub" }, isPlace(src) ? "Place" : "ARIA"),
+        h("span", { class: "vane-sub" }, isPlace(src) ? "Place" : isLfo(src) ? "Studio" : "ARIA"),
       ),
       ...SLIDERS.map((k, i) => modCell(src, k, i)),
     ),
@@ -2770,7 +2841,13 @@ function paintMod(): void {
     ),
   );
   modView.replaceChildren(
-    h("section", { class: "vane-sources", "aria-label": "Sources" }, ariaBlock, placeBlock),
+    h(
+      "section",
+      { class: "vane-sources", "aria-label": "Sources" },
+      ariaBlock,
+      placeBlock,
+      lfoBlock,
+    ),
     moves,
   );
   paintModLive();
@@ -2965,6 +3042,7 @@ new MutationObserver(() => {
   state: () => state,
   lfos: () => globalLfos,
   modsLive: () => [...modsLive.keys()],
+  live: () => Object.fromEntries(live),
   now: (id: number) => {
     const l = state.lanes.find((x) => x.id === id);
     return l ? droneMoved(l, sourcesNow()) : null;

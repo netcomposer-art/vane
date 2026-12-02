@@ -16,10 +16,14 @@ import { type GlobalLfos, lfoSummary, lfoValue } from "@netcomposer/nc-notes";
 import {
   ARIA_SOURCES,
   type AriaSource,
+  LFO_SOURCES,
+  type LfoSource,
   PLACE_SOURCES,
   type PlaceSource,
   SOURCE_NAMES,
   type SourceValues,
+  isLfo,
+  lfoIndex,
 } from "./mod";
 
 /** The Drone's sliders that take a Mod line (each Insert dial takes one too, keyed `ins:<ref>|<key>`). */
@@ -39,8 +43,7 @@ export const PER_NOTE: readonly DroneModKey[] = ["rate", "note", "gate", "level"
 /** What Place may not move: what the Drone plays. */
 export const PLAYED: readonly string[] = ["rate", "note"];
 
-export const LFO_SOURCES = ["lfo1", "lfo2", "lfo3", "lfo4"] as const;
-export type LfoSource = (typeof LFO_SOURCES)[number];
+export { LFO_SOURCES, type LfoSource, isLfo, lfoIndex };
 export type DroneSource = "off" | LfoSource | AriaSource | PlaceSource;
 export const DRONE_SOURCES: readonly DroneSource[] = [
   "off",
@@ -48,11 +51,8 @@ export const DRONE_SOURCES: readonly DroneSource[] = [
   ...ARIA_SOURCES,
   ...PLACE_SOURCES,
 ];
-export const isLfo = (s: DroneSource): s is LfoSource =>
-  (LFO_SOURCES as readonly string[]).includes(s);
 export const isPlaceSource = (s: DroneSource): s is PlaceSource =>
   (PLACE_SOURCES as readonly string[]).includes(s);
-export const lfoIndex = (s: LfoSource) => Number(s.slice(3)) - 1;
 /** May this source move this slider? */
 export const droneOpens = (s: DroneSource, key: string) =>
   !isPlaceSource(s) || !PLAYED.includes(key);

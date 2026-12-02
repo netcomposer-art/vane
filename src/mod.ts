@@ -3,6 +3,7 @@
  * sliders around where the player set them, never past their ends.
  *
  *  - ARIA (the situation, influence without intention) may move all seven sliders.
+ *  - The Studio's Global LFO 1–4 (Peter, 2026-12-02) may move all seven too; they are never smoothed or held.
  *  - Place (Shelter Island Meridian, specs/meridian.md) colours how the lanes are played, never what they play: only
  *    Gate, Velocity and Accent. The notes and rhythms stay the score. Shelter Island is the zero: every Place value is 0
  *    there, so a lane plays exactly as set. The Place belongs to the browser, never to a song or a link.
@@ -15,10 +16,19 @@ import { SLIDERS, type SliderKey } from "./sliders";
 
 export const ARIA_SOURCES = ["energy", "tiltX", "tiltY", "heading"] as const;
 export const PLACE_SOURCES = ["distance", "bearing", "latitude", "character"] as const;
+/** The Studio's Global LFO 1–4 (nc-notes global-lfo.ts; set in the LFO module). */
+export const LFO_SOURCES = ["lfo1", "lfo2", "lfo3", "lfo4"] as const;
 export type AriaSource = (typeof ARIA_SOURCES)[number];
 export type PlaceSource = (typeof PLACE_SOURCES)[number];
-export type ModSource = AriaSource | PlaceSource;
-export const MOD_SOURCES: readonly ModSource[] = [...ARIA_SOURCES, ...PLACE_SOURCES];
+export type LfoSource = (typeof LFO_SOURCES)[number];
+export type ModSource = AriaSource | PlaceSource | LfoSource;
+export const MOD_SOURCES: readonly ModSource[] = [
+  ...ARIA_SOURCES,
+  ...PLACE_SOURCES,
+  ...LFO_SOURCES,
+];
+export const isLfo = (s: string): s is LfoSource => (LFO_SOURCES as readonly string[]).includes(s);
+export const lfoIndex = (s: LfoSource) => Number(s.slice(3)) - 1;
 
 export const SOURCE_NAMES: Record<ModSource, string> = {
   energy: "Energy",
@@ -29,6 +39,10 @@ export const SOURCE_NAMES: Record<ModSource, string> = {
   bearing: "Bearing",
   latitude: "Latitude",
   character: "Character",
+  lfo1: "Global LFO 1",
+  lfo2: "Global LFO 2",
+  lfo3: "Global LFO 3",
+  lfo4: "Global LFO 4",
 };
 
 /** What Place may move: how the lanes are played, not what (Peter, 2026-12-01). */
@@ -127,10 +141,19 @@ export function placeValues(p: LatLon, amount = 1): Record<PlaceSource, number> 
   };
 }
 
-/** How far each slider moves now (−0.5…0.5 of its travel at most): Σ amount × source. */
-export function offsets(m: ModState, values: SourceValues): Partial<Record<SliderKey, number>> {
+/**
+ * How far each slider moves now (−0.5…0.5 of its travel at most): Σ amount × source. `only`: just the Global LFOs
+ * ("lfo", never smoothed: they are already the shape the player set) or just ARIA and Place ("situation").
+ */
+export function offsets(
+  m: ModState,
+  values: SourceValues,
+  only?: "lfo" | "situation",
+): Partial<Record<SliderKey, number>> {
   const out: Partial<Record<SliderKey, number>> = {};
   for (const s of MOD_SOURCES) {
+    if (only === "lfo" && !isLfo(s)) continue;
+    if (only === "situation" && isLfo(s)) continue;
     const v = values[s];
     const row = m.amounts[s];
     if (v === null || v === undefined || !row) continue;
