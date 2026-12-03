@@ -63,10 +63,16 @@ describe("the Drone lane (Peter, 2026-12-02)", () => {
 });
 
 describe("Drone sends", () => {
-  it("read as the Mix reads them: off, then −54 dB up to 0 dB", async () => {
-    const { sendText } = await import("../src/drone");
+  it("an audio taper: 50% is −10 dB, 25% −20 dB, 100% 0 dB; off below −54 dB", async () => {
+    const { sendText, sendPlace } = await import("../src/drone");
     expect(sendText(0)).toBe("off");
     expect(sendText(1)).toBe("0.0 dB");
-    expect(sendText(0.75)).toBe("−13.5 dB");
+    expect(sendText(0.5)).toBe("−10.0 dB");
+    expect(sendText(0.25)).toBe("−20.0 dB");
+    expect(sendText(0.02)).toBe("off");
+    // The Mix's place: its own law, −54 dB to 0 dB, even in dB.
+    expect(sendPlace(1)).toBe(1);
+    expect(sendPlace(0.5)).toBeCloseTo(1 - 10 / 54, 6);
+    expect(sendPlace(0)).toBe(0);
   });
 });
