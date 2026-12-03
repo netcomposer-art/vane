@@ -845,7 +845,9 @@ const footer = h(
   h("span", {}, "Lanes never restart. A change lands on the next step."),
   h("span", {}, `netcomposer.vane.${NN}`),
 );
-const lanesView = h("div", { class: "vane-lanes-view" }, weave, table, openLane, detail);
+// The selected lane above the table (Peter, 2026-12-03: "so the user can see the effect of their adjustments above the
+// sliders they are moving"; his mock: weave, lane panel, Shape line, then the lanes).
+const lanesView = h("div", { class: "vane-lanes-view" }, weave, openLane, detail, table);
 const modView = h("div", { class: "vane-mod" });
 const catchView = h("div", { class: "vane-catcher" });
 app.append(
