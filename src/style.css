@@ -1062,7 +1062,8 @@
 }
 .vane-echo {
   bottom: 0;
-  height: calc(var(--vane-h) * 0.5);
+  width: var(--nc-ui-space-3);
+  height: calc(var(--vane-h) * 0.55);
   background: var(--vane-tone-1);
 }
 .vane-echo[data-on-note] {

@@ -1943,7 +1943,7 @@ function delayTimeRow(l: LaneState): HTMLElement {
   for (const e of echoes) {
     const mark = h("span", { class: "vane-echo", "data-on-note": e.onNote ? "true" : undefined });
     mark.style.setProperty("--vane-x", `${((e.beat / span) * 100).toFixed(2)}%`);
-    mark.style.setProperty("--vane-h", `${Math.max(12, e.level * 100).toFixed(0)}%`);
+    mark.style.setProperty("--vane-h", `${Math.max(30, e.level * 100).toFixed(0)}%`);
     pic.append(mark);
   }
   const hidden = echoes.findIndex((e) => e.onNote);
