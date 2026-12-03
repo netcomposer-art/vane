@@ -845,8 +845,9 @@ const footer = h(
   h("span", {}, "Lanes never restart. A change lands on the next step."),
   h("span", {}, `netcomposer.vane.${NN}`),
 );
-// The selected lane above the table (Peter, 2026-12-03: "so the user can see the effect of their adjustments above the
-// sliders they are moving"; his mock: weave, lane panel, Shape line, then the lanes).
+// The selected lane opens directly above its row (Peter, 2026-12-03: "so the user can see the effect of their
+// adjustments above the sliders they are moving … directly above the Lane that is being adjusted"): its panel and its
+// Shape line; for the first lane, above the column heads, so they stay on its sliders (placeOpen).
 const lanesView = h("div", { class: "vane-lanes-view" }, weave, openLane, detail, table);
 const modView = h("div", { class: "vane-mod" });
 const catchView = h("div", { class: "vane-catcher" });
@@ -1198,9 +1199,40 @@ function selectLane(id: number): void {
     r.toggleAttribute("data-selected", on);
     r.querySelector(".vane-name")?.setAttribute("aria-pressed", String(on));
   }
+  // The lane's row stays where it is on screen as the panel moves to it: the press that selected it lands on it.
+  const row = table.querySelector<HTMLElement>(`.vane-row[data-lane="${id}"]`);
+  const before = row?.getBoundingClientRect().top;
   paintOpen();
   paintDetail();
+  placeOpen();
+  const after = row?.getBoundingClientRect().top;
+  if (before !== undefined && after !== undefined && Math.abs(after - before) > 1)
+    keepInView(after - before);
   paintStatus();
+}
+/** Scroll by `dy` wherever this page scrolls: its own window, or the Studio's panel around it. */
+function keepInView(dy: number): void {
+  const se = document.scrollingElement;
+  if (se && se.scrollHeight > se.clientHeight + 1) {
+    se.scrollTop += dy;
+    return;
+  }
+  try {
+    const frame = window.frameElement as HTMLElement | null;
+    let el = frame?.parentElement ?? null;
+    while (el) {
+      const cs = getComputedStyle(el);
+      if (/(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1) {
+        el.scrollTop += dy;
+        return;
+      }
+      el = el.parentElement;
+    }
+    const top = frame?.ownerDocument.scrollingElement;
+    if (top) top.scrollTop += dy;
+  } catch {
+    // not the Studio's page
+  }
 }
 
 /** Rename a lane in place: Enter or leaving keeps it, Escape cancels; empty returns it to "Lane n". */
@@ -1400,6 +1432,18 @@ function picturesEl(l: LaneState): HTMLElement {
       return cell;
     }),
   );
+}
+/** Put the open lane and its Shape line directly above the selected lane's row (the first: above the table). */
+function placeOpen(): void {
+  const row = table.querySelector<HTMLElement>(`.vane-row[data-lane="${state.selected}"]`);
+  const first = state.lanes[0]?.id === state.selected;
+  if (!row || first) {
+    if (openLane.nextSibling !== detail || detail.nextSibling !== table)
+      table.before(openLane, detail);
+    return;
+  }
+  if (row.previousElementSibling !== detail || detail.previousElementSibling !== openLane)
+    row.before(openLane, detail);
 }
 function paintOpen(): void {
   const l = lane(state.selected);
@@ -3807,6 +3851,7 @@ function paint(): void {
     paintTable();
     paintOpen();
     paintDetail();
+    placeOpen();
   } else if (view === "catch") paintCatch();
   else paintMod();
   paintStatus();

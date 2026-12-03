@@ -146,13 +146,13 @@
   border-bottom: var(--nc-ui-hairline) solid var(--nc-ui-divider);
   box-shadow: inset var(--nc-ui-border-thick) 0 0 transparent;
 }
-.vane-row:nth-child(odd) {
+.vane-row:nth-of-type(odd) {
   background: var(--nc-ui-module-bg-stack-1);
 }
 /* The lane you're on (Peter, 2026-12-02: "a light/unsaturated version of the VANE indigo"): a pale Indigo wash and an
    Indigo bar at its left edge, on either stripe, light or dark. */
 .vane-row[data-selected],
-.vane-row[data-selected]:nth-child(odd) {
+.vane-row[data-selected]:nth-of-type(odd) {
   background: var(--vane-parchment);
   box-shadow: inset var(--nc-ui-space-4) 0 0 var(--vane-lane, var(--vane-indigo));
 }
@@ -1223,4 +1223,12 @@
     opacity: 1;
     transition: none;
   }
+}
+
+/* Inside the lanes, the open lane and its Shape line sit apart from the rows around them. */
+.vane-lanes > .vane-open {
+  margin-top: var(--nc-ui-space-20);
+}
+.vane-lanes > .vane-detail {
+  margin: var(--nc-ui-space-16) 0;
 }
