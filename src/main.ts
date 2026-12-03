@@ -13,7 +13,7 @@ import {
  * Look (spec, Look): ASTRID's greys, Indigo used sparingly (the name, the lanes' bar lines, Level). Swiss: one grid,
  * hairlines, quiet type, nothing decorative. Rate and Time are dropdowns; the seven sliders shade light to dark.
  */
-import { sharedNow } from "@netcomposer/nc-clock";
+import { createTicker, sharedNow } from "@netcomposer/nc-clock";
 import {
   ARP_PATTERNS,
   type ArpOrder,
@@ -2995,11 +2995,16 @@ host?.onPlayed?.((source, events) => {
     paintHeld();
   }
 });
-window.setInterval(() => {
-  modTick();
-  driver.pump();
-  driveDroneMods();
-}, TICK_MS);
+// The pump runs off a worker's clock (nc-clock createTicker), so a busy or hidden page doesn't slow its timer; a stall
+// on the page itself stretches the driver's lead (driver.ts MAX_AHEAD_S).
+createTicker(
+  () => {
+    modTick();
+    driver.pump();
+    driveDroneMods();
+  },
+  { intervalMs: TICK_MS },
+).start();
 reportUses();
 syncWants();
 host?.onSituationSources?.(() => {

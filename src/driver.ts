@@ -21,6 +21,13 @@ import {
 export const AHEAD_S = 0.25;
 /** Its tick (ms). */
 export const TICK_MS = 20;
+/**
+ * A stall on the page (scrolling, a repaint; Peter, 2026-12-02: "occasionally hiccup … connected to movements in the
+ * browser") shows as a long gap between pumps: the lead then stretches to cover a stall that size, up to this, and
+ * relaxes after STALL_CALM_S without one (as ASTRID's scheduler does).
+ */
+export const MAX_AHEAD_S = 0.5;
+export const STALL_CALM_S = 8;
 
 export interface TransportLike {
   readonly running: boolean;
@@ -91,13 +98,22 @@ export class Driver {
   /** Sent up to (not including) this beat. */
   private to = 0;
   private hit = 0;
-  private readonly ahead: number;
+  private readonly baseAhead: number;
+  private ahead: number;
+  private lastPump: number | null = null;
+  private calmAt = 0;
   /** Notes sent lately (the page reads and trims it). */
   sent: Sent[] = [];
   readonly stats = { sent: 0, runs: 0 };
 
   constructor(private readonly o: DriverOptions) {
-    this.ahead = o.aheadSec ?? AHEAD_S;
+    this.baseAhead = o.aheadSec ?? AHEAD_S;
+    this.ahead = this.baseAhead;
+  }
+
+  /** How far ahead it sends now (s): the base, or more after a stall. */
+  get lead(): number {
+    return this.ahead;
   }
 
   get playing(): boolean {
@@ -149,10 +165,17 @@ export class Driver {
 
   /** Send every lane's steps up to AHEAD_S from now. */
   pump(): void {
+    const now = this.o.now();
+    const gap = this.lastPump === null ? 0 : now - this.lastPump;
+    this.lastPump = now;
+    if (gap > this.ahead * 0.5) {
+      this.ahead = Math.min(MAX_AHEAD_S, Math.max(this.ahead, gap + 0.15));
+      this.calmAt = now + STALL_CALM_S;
+    } else if (this.ahead > this.baseAhead && now >= this.calmAt) this.ahead = this.baseAhead;
     if (!this.playingNow) return;
     const t = this.o.transport();
     if (!t.running) return;
-    const until = t.beatAt(this.o.now() + this.ahead);
+    const until = t.beatAt(now + this.ahead);
     if (!(until > this.to)) return;
     const played: Sent[] = [];
     for (const { lane, spec } of this.lanes.values()) {
