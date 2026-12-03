@@ -84,7 +84,14 @@ import {
 } from "./drone-mod";
 import { chainShape, dialToSlider, sliderToDial } from "./inserts";
 import { Keys, type PlayedLike } from "./keys";
-import { laneSentence, sliderPicture, sliderWord, stepInBar, stepsPerBar } from "./lane-words";
+import {
+  laneSentence,
+  poolPhrase,
+  sliderPicture,
+  sliderWord,
+  stepInBar,
+  stepsPerBar,
+} from "./lane-words";
 import {
   ARIA_SOURCES,
   type AriaSource,
@@ -1429,7 +1436,15 @@ function paintOpen(): void {
           l.target ? `Plays ${targetName(l.target)}` : "Plays nothing yet",
         ),
         h("span", { class: "vane-label vane-sub" }, "Plays from"),
-        h("span", {}, `${poolName(l)} · ${pool.length} note${pool.length === 1 ? "" : "s"}`),
+        h(
+          "span",
+          {},
+          `${poolPhrase(l)
+            .replace(/^the /, "")
+            .replace(/^./, (ch) =>
+              ch.toUpperCase(),
+            )} · ${pool.length} note${pool.length === 1 ? "" : "s"}`,
+        ),
       ),
       roll,
       h(
@@ -1523,10 +1538,12 @@ function drawOpen(ts: number): void {
   for (let n = lo; n <= hi; n++) {
     const inPool = spread.has(n) && pool.some((p) => (((p - n) % 12) + 12) % 12 === 0);
     const isNow = sounding?.note === n;
+    // the lane's notes: a faint wash across; the note sounding: its key filled
     if (isNow || inPool) {
+      g.fillStyle = c.wash;
+      g.fillRect(keyW, y(n), w - keyW, rowH);
       g.fillStyle = isNow ? c.tones[0] : c.wash;
       g.fillRect(0, y(n), keyW - 2, rowH);
-      g.fillRect(keyW, y(n), w - keyW, rowH);
     }
     if (rowH >= 8 && (inPool || n % 12 === 0)) {
       g.fillStyle = isNow ? c.paper : inPool ? c.ink : c.sub;

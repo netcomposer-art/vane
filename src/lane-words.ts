@@ -259,10 +259,10 @@ export function sliderPicture(l: LaneState, key: SliderKey, poolSize: number): P
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2 - Math.PI / 2;
         marks.push({
-          x: 60 + Math.cos(a) * 15 - 2.5,
-          y: 20 + Math.sin(a) * 15 - 2.5,
-          w: 5,
-          h: 5,
+          x: 60 + Math.cos(a) * 15 - 4,
+          y: 20 + Math.sin(a) * 15 - 4,
+          w: 8,
+          h: 8,
           on: i === k,
         });
       }

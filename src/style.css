@@ -11,7 +11,7 @@
   --vane-tone-4: color-mix(in srgb, var(--vane-indigo) 25%, var(--nc-ui-module-bg-stack-1));
   --vane-brass: color-mix(in srgb, var(--nc-ui-instrument-nyx) 40%, var(--nc-ui-text-sub));
   --vane-parchment: color-mix(in srgb, var(--vane-brass) 14%, var(--nc-ui-module-bg-stack-1));
-  --vane-wash: color-mix(in srgb, var(--vane-indigo) 10%, var(--nc-ui-module-bg-stack-1));
+  --vane-wash: color-mix(in srgb, var(--vane-indigo) 9%, transparent);
   --vane-row-pad: var(--nc-ui-space-20);
   --vane-grid: minmax(calc(var(--nc-ui-space-64) * 2), 1.1fr)
     minmax(calc(var(--nc-ui-space-64) * 3), 1.6fr) minmax(var(--nc-ui-space-64), 0.55fr)
