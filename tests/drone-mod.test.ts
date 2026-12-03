@@ -177,3 +177,28 @@ describe("the band follows a Global LFO's Amount and Offset", () => {
     expect(modBand({ src: "lfo1", depth: 0.4 }, 0.5, [-0.3, 0.3])[1]).toBeCloseTo(0.62, 6);
   });
 });
+
+describe("a Drone Mod line from a PETRA drum (Peter, 2026-12-03, approved)", () => {
+  it("keeps its shape and reads the hits at the note's beat", async () => {
+    const { HitTrack } = await import("@netcomposer/nc-notes");
+    const { sanitizeDroneMods, modOffset, hitShapeText } = await import("../src/drone-mod");
+    const mods = sanitizeDroneMods({
+      gate: { src: "hits:snare", depth: 0.5, hit: { shape: "hit", decay: 1 } },
+    });
+    expect(mods.gate?.hit?.decay).toBe(1);
+    expect(hitShapeText(mods.gate?.hit)).toBe("Hit · 1/4");
+    const hits = new HitTrack();
+    hits.add([{ beat: 2, voice: "snare", velocity: 1 }]);
+    const at = (beat: number): DroneSourcesNow => ({
+      lfos: null,
+      beat,
+      seconds: 0,
+      bpm: 120,
+      values: {},
+      hits,
+    });
+    expect(modOffset(mods.gate, at(2))).toBe(0.5);
+    expect(modOffset(mods.gate, at(1.5))).toBe(0);
+    expect(modOffset(mods.gate, { ...at(2), hits: null })).toBe(0);
+  });
+});

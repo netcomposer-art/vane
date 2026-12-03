@@ -60,6 +60,9 @@ export interface LaneSpec {
    * MOD_SLICE beats, so a modulated Rate, Note, Gate or Level lands on the next note, never mid-note.
    */
   modulate?: (beat: number) => { settings: Partial<ArpLaneSettings>; level: number };
+  /** How often `modulate` is read (beats; default MOD_SLICE). PETRA's drums read it on a 1/48 grid, so each note
+   * on the grid takes the drums at its own beat. */
+  slice?: number;
   /**
    * Rate "on each PETRA hit" (Peter, 2026-12-03: "a note change to the hi hat"): the lane steps on each hit of this
    * drum instead of its rate grid (nc-notes ArpLane.stepAt), keeping its place. Null or absent: its rate.
@@ -224,7 +227,13 @@ export class Driver {
           for (const h of list) {
             const next = hits.between(clock, h.beat + 1e-3, h.beat + 4)[0];
             if (next) live.gap = Math.max(1 / 64, next.beat - h.beat);
-            steps.push({ ...lane.stepAt(h.beat, live.gap), level: spec.level });
+            let level = spec.level;
+            if (spec.modulate) {
+              const m = spec.modulate(h.beat);
+              lane.set(m.settings);
+              level = m.level;
+            }
+            steps.push({ ...lane.stepAt(h.beat, live.gap), level });
           }
           live.hitTo = end;
         }
@@ -232,7 +241,11 @@ export class Driver {
         for (let b = this.to, guard = 0; b < until - 1e-9 && guard < 4096; guard++) {
           const m = spec.modulate(b);
           lane.set(m.settings);
-          const next = Math.min(until, b + MOD_SLICE);
+          const next = Math.min(
+            until,
+            Math.floor((b + 1e-9) / (spec.slice ?? MOD_SLICE)) * (spec.slice ?? MOD_SLICE) +
+              (spec.slice ?? MOD_SLICE),
+          );
           for (const s of lane.steps(b, next)) steps.push({ ...s, level: m.level });
           b = next;
         }

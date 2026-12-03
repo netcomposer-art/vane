@@ -12,16 +12,29 @@
  *
  * Pure: the page feeds the source values in and applies the result.
  */
-import { type GlobalLfos, lfoSummary, lfoValue } from "@netcomposer/nc-notes";
+import {
+  DEFAULT_HIT_SHAPE,
+  type GlobalLfos,
+  type HitShape,
+  type HitTrack,
+  hitDecayLabel,
+  lfoSummary,
+  lfoValue,
+  sanitizeHitShape,
+} from "@netcomposer/nc-notes";
 import {
   ARIA_SOURCES,
   type AriaSource,
+  DRUM_SOURCES,
+  type DrumSource,
   LFO_SOURCES,
   type LfoSource,
   PLACE_SOURCES,
   type PlaceSource,
   SOURCE_NAMES,
   type SourceValues,
+  drumVoice,
+  isDrum,
   isLfo,
   lfoIndex,
 } from "./mod";
@@ -44,12 +57,14 @@ export const PER_NOTE: readonly DroneModKey[] = ["rate", "note", "gate", "level"
 export const PLAYED: readonly string[] = ["rate", "note"];
 
 export { LFO_SOURCES, type LfoSource, isLfo, lfoIndex };
-export type DroneSource = "off" | LfoSource | AriaSource | PlaceSource;
+/** PETRA's drums too (Peter, 2026-12-03, "VANE — PETRA's drums in Modulation", approved), each line with its shape. */
+export type DroneSource = "off" | LfoSource | AriaSource | PlaceSource | DrumSource;
 export const DRONE_SOURCES: readonly DroneSource[] = [
   "off",
   ...LFO_SOURCES,
   ...ARIA_SOURCES,
   ...PLACE_SOURCES,
+  ...DRUM_SOURCES,
 ];
 export const isPlaceSource = (s: DroneSource): s is PlaceSource =>
   (PLACE_SOURCES as readonly string[]).includes(s);
@@ -62,6 +77,8 @@ export interface DroneMod {
   src: DroneSource;
   depth: number;
   base?: number;
+  /** A drum line's shape (Hit or Step). */
+  hit?: HitShape;
 }
 export type DroneMods = Record<string, DroneMod>;
 
@@ -84,6 +101,7 @@ export function sanitizeDroneMods(raw: unknown): DroneMods {
         : 0;
     if (src === "off" || !droneOpens(src, k)) continue;
     const line: DroneMod = { src, depth };
+    if (isDrum(src)) line.hit = sanitizeHitShape(r.hit);
     if (typeof r.base === "number" && Number.isFinite(r.base))
       line.base = Math.max(0, Math.min(1, r.base));
     out[k] = line;
@@ -95,7 +113,10 @@ export function sanitizeDroneMods(raw: unknown): DroneMods {
 /** Set (or clear, with Off) one line. A new line starts at a quarter of the travel. */
 export function setDroneMod(mods: DroneMods, key: string, patch: Partial<DroneMod>): DroneMods {
   const cur = mods[key] ?? { src: "off" as DroneSource, depth: 0.25 };
-  const next: DroneMod = { ...cur, ...patch };
+  const { hit, ...rest } = { ...cur, ...patch };
+  const next: DroneMod = isDrum(rest.src)
+    ? { ...rest, hit: hit ?? { ...DEFAULT_HIT_SHAPE } }
+    : rest;
   const out = { ...mods };
   if (next.src === "off" || !droneOpens(next.src, key)) delete out[key];
   else out[key] = { ...next, depth: Math.max(-1, Math.min(1, next.depth)) };
@@ -109,11 +130,19 @@ export interface DroneSourcesNow {
   seconds: number;
   bpm: number;
   values: SourceValues;
+  /** PETRA's hits (null: no hits bus). */
+  hits?: HitTrack | null;
 }
 
-/** A source's value now, −1…1 (null: not there). */
-export function droneSourceValue(s: DroneSource, at: DroneSourcesNow): number | null {
+/** A source's value now, −1…1 (a drum's Hit 0…1; null: not there). `hit`: a drum line's shape. */
+export function droneSourceValue(
+  s: DroneSource,
+  at: DroneSourcesNow,
+  hit?: HitShape,
+): number | null {
   if (s === "off") return null;
+  if (isDrum(s))
+    return at.hits ? at.hits.value(drumVoice(s), hit ?? DEFAULT_HIT_SHAPE, at.beat) : null;
   if (isLfo(s)) {
     const i = lfoIndex(s);
     const l = at.lfos?.lfos[i];
@@ -126,7 +155,7 @@ export function droneSourceValue(s: DroneSource, at: DroneSourcesNow): number | 
 /** How far a line moves its slider now, as a share of its travel (0: not there). */
 export function modOffset(line: DroneMod | undefined, at: DroneSourcesNow): number {
   if (!line || line.src === "off") return 0;
-  const v = droneSourceValue(line.src, at);
+  const v = droneSourceValue(line.src, at, line.hit);
   return v === null ? 0 : line.depth * v;
 }
 
@@ -141,7 +170,9 @@ export function modBand(
   reach: [number, number] = [-1, 1],
 ): [number, number] {
   const d = line.depth;
-  const one = isPlaceSource(line.src) && line.src === "distance";
+  const one =
+    (isPlaceSource(line.src) && line.src === "distance") ||
+    (isDrum(line.src) && line.hit?.shape !== "step");
   const [r0, r1] = one ? [0, 1] : reach;
   const a = base + d * r0;
   const b = base + d * r1;
@@ -157,6 +188,14 @@ export function depthText(key: string, line: DroneMod, steps = 7): string {
   return `${sign}${Math.round(Math.abs(d) * 100)}%`;
 }
 
+/** A drum line's shape in a few words: "Hit · 1/4", "Step · Random". */
+export function hitShapeText(h: HitShape | undefined): string {
+  const x = h ?? DEFAULT_HIT_SHAPE;
+  return x.shape === "hit"
+    ? `Hit · ${hitDecayLabel(x.decay)}`
+    : `Step · ${x.step === "up-down" ? "Up-down" : x.step[0].toUpperCase() + x.step.slice(1)}`;
+}
+
 /** A source's name in a Mod line's list: "Global LFO 1 · Sine 0.25 Hz", "Energy", "Distance". */
 export function droneSourceName(s: DroneSource, lfos: GlobalLfos | null): string {
   if (s === "off") return "Off";
@@ -169,7 +208,13 @@ export function droneSourceName(s: DroneSource, lfos: GlobalLfos | null): string
 }
 /** A source's short name for the closed list: "Global LFO 1", "Energy". */
 export const droneSourceShort = (s: DroneSource) =>
-  s === "off" ? "Off" : isLfo(s) ? `Global LFO ${lfoIndex(s) + 1}` : SOURCE_NAMES[s];
+  s === "off"
+    ? "Off"
+    : isLfo(s)
+      ? `Global LFO ${lfoIndex(s) + 1}`
+      : isDrum(s)
+        ? `PETRA · ${SOURCE_NAMES[s]}`
+        : SOURCE_NAMES[s];
 
 /** The Global LFOs a lane's lines pick, for the LFO module's "Used by": `{ lfo: 0–3, label }`. */
 export function lfoUses(

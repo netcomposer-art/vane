@@ -161,3 +161,34 @@ describe("VANE driver: the Catcher's feed (Peter, 2026-12-01)", () => {
     expect(after[0].note).toBe(64);
   });
 });
+
+describe("PETRA's drums move a lane at each note's beat (Peter, 2026-12-03, approved)", () => {
+  it("a 1/16 lane reads its modulate on a 1/48 grid: each note gets its own beat", () => {
+    const read: number[] = [];
+    const base = spec(1, "astrid-synth#1", { interval: 16 });
+    const r = rig([
+      {
+        ...base,
+        slice: 1 / 48,
+        modulate: (beat: number) => {
+          read.push(beat);
+          return {
+            settings: base.settings,
+            level: Math.abs(beat - Math.round(beat)) < 1e-9 ? 1 : 0.5,
+          };
+        },
+      },
+    ]);
+    r.d.start(0, false);
+    for (let t = 0; t <= 1; t += 0.02) r.at(t);
+    const n = r.notes();
+    const on: number[] = [];
+    const off: number[] = [];
+    for (const e of n.slice(0, 8)) {
+      expect(read.some((b) => Math.abs(b - e.startBeat) < 1e-9)).toBe(true);
+      (Math.abs(e.startBeat - Math.round(e.startBeat)) < 1e-9 ? on : off).push(e.velocity);
+    }
+    // The notes on the beat took level 1, the others 0.5: each read at its own beat.
+    expect(Math.min(...on)).toBeGreaterThan(1.8 * Math.max(...off));
+  });
+});
