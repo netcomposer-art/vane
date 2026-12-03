@@ -534,6 +534,11 @@ let routed = new Set<string>();
 function syncDriver(): void {
   const heard = audible(state);
   const drumsOn = drumsUsed(state.mod).length > 0;
+  // The Global LFOs too (Peter, 2026-12-03: "Moving the interface UI interferes with the modulation timing"): an LFO
+  // row is read at each note's beat in the driver, which runs ahead, so a busy page can't stall a sweep.
+  const lfosOn =
+    !!globalLfos &&
+    LFO_SOURCES.some((s) => Object.values(state.mod.amounts[s] ?? {}).some((a) => !!a));
   const specs: LaneSpec[] = state.lanes.map((l) => {
     const off = live.get(l.id);
     const playing = off
@@ -545,7 +550,10 @@ function syncDriver(): void {
     const notes = keys.notes(l.keysFrom, l.hold);
     // PETRA's drums (Peter, 2026-12-03, approved): read at each note's own beat, on top of the live offsets.
     const drums =
-      drumsOn && l.kind === "arp" && (state.mod.lane === null || state.mod.lane === l.id);
+      (drumsOn || lfosOn) &&
+      l.kind === "arp" &&
+      (state.mod.lane === null || state.mod.lane === l.id);
+    const slow = liveSlow.get(l.id);
     return {
       id: l.id,
       target: l.target,
@@ -558,13 +566,21 @@ function syncDriver(): void {
         ? {
             slice: DRUM_SLICE,
             modulate: (beat: number) => {
-              const d = offsets(state.mod, drumValues(state.mod, hits, beat), "drums");
+              const d = drumsOn
+                ? offsets(state.mod, drumValues(state.mod, hits, beat), "drums")
+                : {};
+              const f = lfosOn ? offsets(state.mod, lfoValuesAt(beat), "lfo") : {};
+              // ARIA and Place as the tick smoothed them; the LFOs and drums at this note's beat.
+              const base = lfosOn ? slow : off;
               const p = {
                 ...l,
                 ...Object.fromEntries(
                   SLIDERS.map((k) => [
                     k,
-                    moved(l[k], Math.max(-0.5, Math.min(0.5, (off?.[k] ?? 0) + (d[k] ?? 0)))),
+                    moved(
+                      l[k],
+                      Math.max(-0.5, Math.min(0.5, (base?.[k] ?? 0) + (f[k] ?? 0) + (d[k] ?? 0))),
+                    ),
                   ]),
                 ),
               };
@@ -2579,6 +2595,20 @@ function turnPlace(on: boolean): void {
   if (on) locate();
   else placeStatus = "off";
   paintMod();
+}
+
+/** The Global LFOs at a beat (on the Studio's clock), as the matrix reads them. */
+function lfoValuesAt(beat: number): SourceValues {
+  const v: SourceValues = {};
+  if (!globalLfos) return v;
+  const t = transport();
+  const at = t.running ? t.timeAt(beat) : sharedNow();
+  for (const s of LFO_SOURCES) {
+    const i = lfoIndex(s);
+    const l = globalLfos.lfos[i];
+    if (l) v[s] = lfoValue(l, i, { beat, seconds: audioSeconds(at), bpm: bpmAt(t, beat) });
+  }
+  return v;
 }
 
 function sourceValues(): SourceValues {
