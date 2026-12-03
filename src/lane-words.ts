@@ -244,7 +244,7 @@ export function sliderPicture(l: LaneState, key: SliderKey, poolSize: number): P
       return { path: "", marks, label: `${per} steps, ${hits} played` };
     }
     case "range": {
-      const oct = Math.ceil(1 + l.range * 3 - 1e-9);
+      const oct = Math.max(1, Math.round(1 + l.range * 3));
       for (let i = 0; i < 4; i++)
         marks.push({ x: 26 + i * 20, y: 30 - i * 8, w: 12, h: 6, on: i < oct });
       return {
