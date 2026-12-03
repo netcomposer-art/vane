@@ -153,6 +153,26 @@ export class Driver {
     return this.lanes.get(id)?.lane.place ?? null;
   }
 
+  /**
+   * What a lane will likely play next, from where it has sent to up to `toBeat` (Living lanes, Peter 2026-12-03: "what
+   * each lane will play next, faint"). A copy of its ArpLane at its place, run ahead with its own seed: exact for
+   * every order but Random and Range's chance, which are a guess. Null for a lane stepped by a drum (its steps wait
+   * for hits) or not in the driver.
+   */
+  preview(id: number, toBeat: number): LaneStep[] | null {
+    const live = this.lanes.get(id);
+    if (!live || live.spec.clock) return null;
+    const copy = new ArpLane({
+      random: seededRandom((this.o.seed?.(id) ?? id * 7919) + live.lane.place.steps),
+      settings: live.lane.settings,
+    });
+    // The copy starts where the lane is in its pattern (ArpLane keeps these counts private; its own `place` reads them).
+    const at = copy as unknown as { taken: number; played: number };
+    at.taken = live.lane.place.steps;
+    at.played = live.lane.place.played;
+    return this.to < toBeat ? copy.steps(this.to, toBeat) : [];
+  }
+
   /** The lanes now. A lane kept by id keeps its ArpLane (its place); a new id makes one; a missing id is dropped. */
   setLanes(specs: readonly LaneSpec[]): void {
     const keep = new Set(specs.map((s) => s.id));
