@@ -103,3 +103,16 @@ describe("Lane names (Peter, 2026-12-01)", () => {
     );
   });
 });
+
+describe("Rate on each PETRA hit (Peter, 2026-12-03)", () => {
+  it("an arp lane keeps its drum; a drone or an unknown drum plays its rate", () => {
+    const s = sanitizeState({
+      lanes: [
+        { id: 1, clock: "hat" },
+        { id: 2, kind: "drone", clock: "kick" },
+        { id: 3, clock: "cowbell" },
+      ],
+    });
+    expect(s.lanes.map((l) => l.clock)).toEqual(["hat", null, null]);
+  });
+});
