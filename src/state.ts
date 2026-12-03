@@ -280,8 +280,8 @@ export const DRONE_DEFAULTS = {
   filter: "lp" as DroneFilter,
   cutoff: 0.55,
   reso: 0.2,
-  reverb: 0.75,
-  delay: 0.6,
+  reverb: 0.5,
+  delay: 0.5,
   mods: {} as DroneMods,
   modShow: true,
 };

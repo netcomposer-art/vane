@@ -168,10 +168,25 @@ export function filterParams(
   ];
 }
 
-/** A Mix send's place (0–1, off to 0 dB) as the Mix reads it: the Studio's fader law runs from −54 dB to 0 dB here. */
+/** The Mix's send law: its place (0–1) runs from −54 dB (SEND_FLOOR_DB) to 0 dB, even in dB. */
 export const SEND_FLOOR_DB = -54;
+/**
+ * The Drone's send sliders (Peter, 2026-12-03: "the delay does not seem to do anything"; the musical law, approved):
+ * an audio taper, so the middle of the slider is clearly heard. 50% = −10 dB, 25% = −20 dB, 100% = 0 dB; below
+ * −54 dB it is off. The Mix's own knobs keep their law; VANE turns its slider into the Mix's place (sendPlace).
+ */
+export const SEND_TAPER = Math.log10(10 ** (-10 / 20)) / Math.log10(0.5);
+export function sendDb(v: number): number {
+  if (!(v > 0)) return Number.NEGATIVE_INFINITY;
+  return 20 * SEND_TAPER * Math.log10(Math.min(1, v));
+}
+/** The Mix's place (0–1) for a Drone send slider (0–1). */
+export function sendPlace(v: number): number {
+  const db = sendDb(v);
+  return db <= SEND_FLOOR_DB ? 0 : 1 - db / SEND_FLOOR_DB;
+}
 export function sendText(v: number): string {
-  if (v <= 0.001) return "off";
-  const db = SEND_FLOOR_DB * (1 - Math.min(1, v));
+  const db = sendDb(v);
+  if (db <= SEND_FLOOR_DB) return "off";
   return `${db < -0.05 ? "−" : ""}${Math.abs(db).toFixed(1)} dB`;
 }
