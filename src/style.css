@@ -2,11 +2,33 @@
    (instrument-vane) only on the name, the lanes' bar lines and Level (spec, Look). */
 :root {
   --vane-indigo: var(--nc-ui-instrument-vane);
+  /* Colour A (Peter, 2026-12-03, "VANE colour, round 3"): the lanes are four tones of Indigo (fills and lines; Indigo
+     text only at full strength); Brass and Parchment, a low-chroma warm, only for moments: the latest catch, an echo
+     that's hidden, the lane you're on. Never a lane's colour. */
+  --vane-tone-1: var(--vane-indigo);
+  --vane-tone-2: color-mix(in srgb, var(--vane-indigo) 70%, var(--nc-ui-module-bg-stack-1));
+  --vane-tone-3: color-mix(in srgb, var(--vane-indigo) 45%, var(--nc-ui-module-bg-stack-1));
+  --vane-tone-4: color-mix(in srgb, var(--vane-indigo) 25%, var(--nc-ui-module-bg-stack-1));
+  --vane-brass: color-mix(in srgb, var(--nc-ui-instrument-nyx) 40%, var(--nc-ui-text-sub));
+  --vane-parchment: color-mix(in srgb, var(--vane-brass) 14%, var(--nc-ui-module-bg-stack-1));
   --vane-row-pad: var(--nc-ui-space-20);
   --vane-grid: minmax(calc(var(--nc-ui-space-64) * 2), 1.1fr)
     minmax(calc(var(--nc-ui-space-64) * 3), 1.6fr) minmax(var(--nc-ui-space-64), 0.55fr)
     minmax(var(--nc-ui-space-48), 0.45fr) minmax(0, 5fr)
     minmax(calc(var(--nc-ui-space-64) * 2), 1.1fr);
+}
+/* Dark: the weaker tones sink into the background, so they start higher. */
+:root[data-nc-theme="dark"] {
+  --vane-tone-2: color-mix(in srgb, var(--vane-indigo) 80%, var(--nc-ui-module-bg-stack-1));
+  --vane-tone-3: color-mix(in srgb, var(--vane-indigo) 62%, var(--nc-ui-module-bg-stack-1));
+  --vane-tone-4: color-mix(in srgb, var(--vane-indigo) 45%, var(--nc-ui-module-bg-stack-1));
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-nc-theme="light"]) {
+    --vane-tone-2: color-mix(in srgb, var(--vane-indigo) 80%, var(--nc-ui-module-bg-stack-1));
+    --vane-tone-3: color-mix(in srgb, var(--vane-indigo) 62%, var(--nc-ui-module-bg-stack-1));
+    --vane-tone-4: color-mix(in srgb, var(--vane-indigo) 45%, var(--nc-ui-module-bg-stack-1));
+  }
 }
 
 .vane-brand {
@@ -81,7 +103,7 @@
   letter-spacing: var(--nc-ui-label-tracking);
 }
 .vane-meter {
-  color: var(--vane-indigo);
+  color: var(--nc-ui-text-sub);
   font-family: var(--nc-ui-font-readout);
 }
 .vane-strip {
@@ -130,8 +152,8 @@
    Indigo bar at its left edge, on either stripe, light or dark. */
 .vane-row[data-selected],
 .vane-row[data-selected]:nth-child(odd) {
-  background: color-mix(in srgb, var(--vane-indigo) 13%, var(--nc-ui-module-bg-stack-1));
-  box-shadow: inset var(--nc-ui-space-4) 0 0 var(--vane-indigo);
+  background: var(--vane-parchment);
+  box-shadow: inset var(--nc-ui-space-4) 0 0 var(--vane-lane, var(--vane-indigo));
 }
 .vane-row[data-muted] .vane-sliders {
   opacity: var(--nc-ui-opacity-40);
@@ -215,7 +237,7 @@
   background: var(--vane-ramp, var(--nc-ui-slider-thumb));
 }
 .vane-level {
-  --vane-ramp: var(--vane-indigo);
+  --vane-ramp: var(--vane-lane, var(--vane-indigo));
 }
 .vane-row:not([data-selected]) .vane-knob {
   visibility: hidden;
@@ -418,7 +440,7 @@
   color: var(--nc-ui-text);
 }
 .vane-catch[data-latest="true"] .vane-catch-name {
-  color: var(--vane-indigo);
+  color: var(--vane-brass);
 }
 .vane-catch-cols {
   display: grid;
@@ -1015,4 +1037,63 @@
 }
 .vane-mod-cell .nc-ui-hit-shape[hidden] {
   display: none;
+}
+
+/* Delay B's time (Peter, 2026-12-03, approved): the Drone's notes as grey ticks, the echoes of one note under them,
+   each shorter by the feedback; an echo that lands on a note is Brass (hidden). */
+.vane-echo-cell {
+  grid-column: 2 / -1;
+}
+.vane-echoes {
+  position: relative;
+  height: var(--nc-ui-space-48);
+  border-bottom: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+}
+.vane-echo-note,
+.vane-echo {
+  position: absolute;
+  left: var(--vane-x);
+  width: var(--nc-ui-space-2);
+}
+.vane-echo-note {
+  top: 0;
+  height: 40%;
+  background: var(--nc-ui-text-sub);
+}
+.vane-echo {
+  bottom: 0;
+  height: calc(var(--vane-h) * 0.5);
+  background: var(--vane-tone-1);
+}
+.vane-echo[data-on-note] {
+  background: var(--vane-brass);
+}
+
+/* A lane's tone beside its name; where it plays, a square in that instrument's own colour beside Plays. */
+.vane-swatch,
+.vane-to {
+  display: inline-block;
+  flex: none;
+  width: var(--nc-ui-space-10);
+  height: var(--nc-ui-space-10);
+  background: var(--vane-lane, var(--vane-indigo));
+}
+.vane-to {
+  width: var(--nc-ui-space-8);
+  height: var(--nc-ui-space-8);
+  background: var(--vane-to, transparent);
+}
+.vane-name .vane-swatch {
+  margin-right: var(--nc-ui-space-8);
+  vertical-align: baseline;
+}
+.vane-plays-to {
+  display: flex;
+  align-items: center;
+  gap: var(--nc-ui-space-8);
+  min-width: 0;
+}
+.vane-plays-to > :last-child {
+  flex: 1 1 auto;
+  min-width: 0;
 }

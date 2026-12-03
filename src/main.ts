@@ -48,10 +48,15 @@ import {
 import { type ClockLike, followClock } from "./clock-follow";
 import { AHEAD_S, Driver, type LaneSpec, type Sent, TICK_MS, type TransportLike } from "./driver";
 import {
+  DELAY_TIMES,
   DRONE_FILTERS,
   RATE_SNAPS,
   cutoffHz,
+  delayTimeOf,
+  delayTimeText,
   droneInterval,
+  droneStepBeats,
+  echoesOf,
   filterParams,
   hzText,
   noteMoveText,
@@ -880,6 +885,18 @@ function shapeReadout(l: LaneState, v: number): string {
   return `${orderName(l.shapes[lo])} → ${orderName(l.shapes[lo + 1])}`;
 }
 
+/** A lane's tone (1–4) by its place among the lanes (Colour A, Peter 2026-12-03). */
+function laneTone(l: LaneState): number {
+  return (
+    (Math.max(
+      0,
+      state.lanes.findIndex((x) => x.id === l.id),
+    ) %
+      4) +
+    1
+  );
+}
+
 function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
   const selected = l.id === state.selected;
   const name = h(
@@ -890,6 +907,7 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
       "aria-pressed": selected ? "true" : "false",
       title: "Double-click to rename",
     },
+    h("span", { class: "vane-swatch", "aria-hidden": "true" }),
     laneLabel(state, l),
   );
   name.addEventListener("dblclick", () => rename(l.id, name));
@@ -1098,7 +1116,12 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
       "div",
       { class: "vane-cell vane-who" },
       name,
-      l.kind === "drone" ? dronePlays(l, list) : plays,
+      h(
+        "div",
+        { class: "vane-plays-to" },
+        h("span", { class: "vane-to", "aria-hidden": "true" }),
+        l.kind === "drone" ? dronePlays(l, list) : plays,
+      ),
     ),
     ...(l.kind === "drone"
       ? [
@@ -1137,6 +1160,10 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
   // Anywhere in the row selects the lane (Peter, 2026-12-01), without rebuilding it under the pointer.
   row.addEventListener("pointerdown", () => selectLane(l.id), true);
   row.addEventListener("focusin", () => selectLane(l.id));
+  // Colour A: the lane's tone, and where it plays in that instrument's colour.
+  row.style.setProperty("--vane-lane", `var(--vane-tone-${laneTone(l)})`);
+  if (l.target)
+    row.style.setProperty("--vane-to", `var(--nc-ui-instrument-${l.target.split(/[-#]/)[0]})`);
   return row;
 }
 
@@ -1643,7 +1670,10 @@ function paintDronePanel(l: LaneState): void {
     l.rate,
     0,
     (v) => rateText(droneInterval(v, lane(id).rateSnap), lane(id).rateSnap),
-    (v) => set({ rate: v }, false),
+    (v) => {
+      set({ rate: v }, false);
+      refreshDelayTime();
+    },
   );
   const note = catchSlider(
     "drone-note",
@@ -1861,9 +1891,95 @@ function paintDronePanel(l: LaneState): void {
       withMod(l, "delay", delay, () => lane(id).delay, sendText),
       withMod(l, "level", level, () => lane(id).level, levelText),
     ),
+    delayTimeRow(lane(id)),
     ...insertsSection(l),
   );
 }
+
+// ---- Delay B's time (Peter, 2026-12-03, mockup "VANE colour, round 3", Delay B, approved): the Mix's shared Delay B,
+// its time named, a choice of four, and where the echoes of one Drone note land against its pulse.
+
+function delayTimeRow(l: LaneState): HTMLElement {
+  const d = host?.mixDelay?.() ?? null;
+  const key = h(
+    "div",
+    { class: "vane-drone-key" },
+    h("span", { class: "vane-label vane-sub" }, "Delay · B time"),
+    h(
+      "p",
+      { class: "vane-note" },
+      d
+        ? "The Mix's Delay B, shared: Time sets it for every instrument that sends to B."
+        : "This Studio can't show Delay B's time yet.",
+    ),
+  );
+  if (!d)
+    return h("div", { class: "vane-drone-grid vane-drone-rule", "data-vane": "delay-time" }, key);
+  const on = delayTimeOf(d.beats);
+  const times = h(
+    "div",
+    { class: "vane-snap" },
+    h("span", { class: "vane-snap-label" }, "Time"),
+    ...DELAY_TIMES.map((t) =>
+      quietToggle(t.label, t === on, `delay-time-${t.label.replace(/[^a-z0-9]+/gi, "-")}`, () => {
+        host?.setMixDelay?.(t.beats);
+        refreshDelayTime();
+      }),
+    ),
+  );
+  const step = droneStepBeats(droneInterval(l.rate, l.rateSnap));
+  const span = Math.max(4 * d.beats + step, 3);
+  const pic = h("div", {
+    class: "vane-echoes",
+    role: "img",
+    "aria-label": "",
+  });
+  for (let b = 0; b <= span + 1e-6; b += step) {
+    const tick = h("span", { class: "vane-echo-note" });
+    tick.style.setProperty("--vane-x", `${((b / span) * 100).toFixed(2)}%`);
+    pic.append(tick);
+  }
+  const echoes = echoesOf(d.beats, step, d.feedback);
+  for (const e of echoes) {
+    const mark = h("span", { class: "vane-echo", "data-on-note": e.onNote ? "true" : undefined });
+    mark.style.setProperty("--vane-x", `${((e.beat / span) * 100).toFixed(2)}%`);
+    mark.style.setProperty("--vane-h", `${Math.max(12, e.level * 100).toFixed(0)}%`);
+    pic.append(mark);
+  }
+  const hidden = echoes.findIndex((e) => e.onNote);
+  const ord = ["1st", "2nd", "3rd", "4th"];
+  const said =
+    hidden < 0
+      ? `At ${delayTimeText(d.beats)} every echo falls between the Drone's notes.`
+      : hidden === 0
+        ? `At ${delayTimeText(d.beats)} the echoes land on the Drone's own notes: they're hidden.`
+        : `At ${delayTimeText(d.beats)} the first ${hidden === 1 ? "echo falls" : `${hidden} echoes fall`} between the Drone's notes; the ${ord[hidden]} lands on one and is hidden.`;
+  pic.setAttribute("aria-label", said);
+  return h(
+    "div",
+    { class: "vane-drone-grid vane-drone-rule", "data-vane": "delay-time" },
+    key,
+    h(
+      "div",
+      { class: "vane-drone-col vane-echo-cell" },
+      times,
+      pic,
+      h("p", { class: "vane-note", "data-vane": "delay-said" }, said),
+    ),
+  );
+}
+/** Redraw Delay B's row in place (the Mix moved it, a Time was picked, or the Drone's Rate changed). */
+function refreshDelayTime(): void {
+  const el = document.querySelector<HTMLElement>('[data-vane="delay-time"]');
+  const l = state.lanes.find((x) => x.id === state.selected);
+  if (!el || !l || l.kind !== "drone") return;
+  const focused = (document.activeElement as HTMLElement | null)?.dataset.vane;
+  const next = delayTimeRow(l);
+  el.replaceWith(next);
+  if (focused?.startsWith("delay-time-"))
+    next.querySelector<HTMLElement>(`[data-vane="${focused}"]`)?.focus();
+}
+host?.onMixDelay?.(() => refreshDelayTime());
 
 // ---- the Drone's Inserts (Peter, 2026-12-02: "make all the Hack params available in the Drone control portal")
 
@@ -2079,15 +2195,32 @@ function paintWeave(): void {
   });
   weave.replaceChildren(...rows);
 }
-let colors: { vane: string; ink: string; sub: string; div: string } | null = null;
+let colors: {
+  vane: string;
+  ink: string;
+  sub: string;
+  div: string;
+  /** Colour A: the four lane tones and Brass, resolved (they are color-mix()es, which a canvas can't read). */
+  tones: string[];
+  brass: string;
+} | null = null;
 function readColors() {
   const cs = getComputedStyle(app);
+  const probe = h("span", { hidden: "" });
+  app.append(probe);
+  const resolve = (v: string) => {
+    probe.style.color = `var(${v})`;
+    return getComputedStyle(probe).color;
+  };
   colors = {
     vane: cs.getPropertyValue("--nc-ui-instrument-vane").trim(),
     ink: cs.getPropertyValue("--nc-ui-text").trim(),
     sub: cs.getPropertyValue("--nc-ui-text-sub").trim(),
     div: cs.getPropertyValue("--nc-ui-divider").trim(),
+    tones: [1, 2, 3, 4].map((i) => resolve(`--vane-tone-${i}`)),
+    brass: resolve("--vane-brass"),
   };
+  probe.remove();
 }
 function drawWeave(): void {
   if (!colors) readColors();
@@ -2112,19 +2245,20 @@ function drawWeave(): void {
     g.fillStyle = c.div;
     for (let b = Math.ceil(from / 4) * 4; b < from + WINDOW_BEATS; b += 4)
       g.fillRect(Math.round(x(b)), 0, 1, hgt);
-    // the lane's own bars, indigo
+    // the lane's own bars, in its tone (Colour A)
+    const tone = c.tones[laneTone(l) - 1] ?? c.vane;
     const bar = (l.barBeats * 4) / l.beatUnit;
-    g.fillStyle = c.vane;
+    g.fillStyle = tone;
     for (let b = Math.ceil(from / bar) * bar; b < from + WINDOW_BEATS; b += bar)
       g.fillRect(Math.round(x(b)), 0, 1, hgt);
-    // its notes: pitch as height, the downbeat a shade darker
+    // its notes: pitch as height, in its tone; the downbeat in ink
     const notes = driver.sent.filter((s) => s.lane === l.id && s.beat + s.length > from);
     if (notes.length) {
       const lo = Math.min(...notes.map((s) => s.note));
       const hi = Math.max(...notes.map((s) => s.note));
       for (const s of notes) {
         const y = hi === lo ? hgt / 2 : (hgt - 6) * (1 - (s.note - lo) / (hi - lo)) + 2;
-        g.fillStyle = s.downbeat ? c.ink : c.sub;
+        g.fillStyle = s.downbeat ? c.ink : tone;
         g.globalAlpha = s.beat > now ? 0.35 : l.mute ? 0.3 : 1;
         g.fillRect(x(s.beat), y, Math.max(1.5, (s.length / WINDOW_BEATS) * w - 1), 2);
       }
@@ -2461,7 +2595,7 @@ function drawCatch(): void {
           s.beat + s.length > k.beat,
       );
       if (caught) {
-        g.strokeStyle = c.vane;
+        g.strokeStyle = c.brass;
         g.lineWidth = 1.5;
         g.strokeRect(
           x(s.beat) - 1.5,
@@ -2475,7 +2609,7 @@ function drawCatch(): void {
   g.font = `500 11px ${getComputedStyle(app).getPropertyValue("--nc-ui-font-ui") || "sans-serif"}`;
   g.textBaseline = "top";
   for (const k of catches) {
-    g.fillStyle = c.vane;
+    g.fillStyle = c.brass;
     g.fillRect(Math.round(x(k.beat)), top - 4, 1, hgt - top + 4);
     g.fillText(k.name, x(k.beat) + 4, 0);
   }

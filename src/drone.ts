@@ -190,3 +190,52 @@ export function sendText(v: number): string {
   if (db <= SEND_FLOOR_DB) return "off";
   return `${db < -0.05 ? "−" : ""}${Math.abs(db).toFixed(1)} dB`;
 }
+
+/**
+ * Delay B's time from the Drone (Peter, 2026-12-03, mockup "VANE colour, round 3", Delay B, approved): the Mix's dotted
+ * 1/8, and three that fall between a 1/8 pulse. The Mix's Delay B is shared: setting it sets it for every instrument
+ * that sends to B (the Studio's setMixDelay; a time that isn't one of the Mix's notes is its Free time).
+ */
+export const DELAY_TIMES: readonly { beats: number; label: string }[] = [
+  { beats: 0.75, label: "1/8 dotted" },
+  { beats: 0.375, label: "3/16" },
+  { beats: 1 / 3, label: "1/8 triplet" },
+  { beats: 2 / 3, label: "1/4 triplet" },
+];
+const MIX_NOTES: readonly [number, string][] = [
+  [0.125, "1/32"],
+  [0.25, "1/16"],
+  [0.5, "1/8"],
+  [1, "1/4"],
+  [1.5, "1/4 dotted"],
+  [2, "1/2"],
+];
+/** The DELAY_TIMES entry a time is (within the Studio's rounding to 1/1000 beat), or null. */
+export function delayTimeOf(beats: number): { beats: number; label: string } | null {
+  return DELAY_TIMES.find((t) => Math.abs(t.beats - beats) < 0.002) ?? null;
+}
+/** A delay time's name: "3/16", "1/4", else "0.42 beats". */
+export function delayTimeText(beats: number): string {
+  const named =
+    delayTimeOf(beats)?.label ?? MIX_NOTES.find(([b]) => Math.abs(b - beats) < 0.002)?.[1];
+  return named ?? `${+beats.toFixed(2)} beats`;
+}
+/**
+ * Where the echoes of one Drone note land (beats after it), each quieter by the feedback, and whether each lands on
+ * one of the Drone's own notes (every `step` beats), where it is hidden.
+ */
+export function echoesOf(
+  delayBeats: number,
+  step: number,
+  feedback: number,
+  n = 4,
+): { beat: number; level: number; onNote: boolean }[] {
+  const fb = Math.max(0, Math.min(0.9, feedback / 100));
+  return Array.from({ length: n }, (_, i) => {
+    const beat = (i + 1) * delayBeats;
+    const r = beat / step;
+    return { beat, level: fb ** i, onNote: Math.abs(r - Math.round(r)) < 0.01 };
+  });
+}
+/** The Drone's note step in beats, from its Rate (steps per whole note). */
+export const droneStepBeats = (interval: number) => 4 / interval;

@@ -76,3 +76,23 @@ describe("Drone sends", () => {
     expect(sendPlace(0)).toBe(0);
   });
 });
+
+describe("Delay B's time", () => {
+  it("names the four times and the Mix's notes; says where echoes land against the pulse", async () => {
+    const { delayTimeText, delayTimeOf, echoesOf, droneStepBeats } = await import("../src/drone");
+    expect(delayTimeText(0.75)).toBe("1/8 dotted");
+    expect(delayTimeText(0.333)).toBe("1/8 triplet");
+    expect(delayTimeText(1)).toBe("1/4");
+    expect(delayTimeText(0.42)).toBe("0.42 beats");
+    expect(delayTimeOf(0.667)?.label).toBe("1/4 triplet");
+    const step = droneStepBeats(8);
+    expect(step).toBe(0.5);
+    // Dotted 1/8 on a 1/8 pulse: the 2nd echo lands on a note.
+    expect(echoesOf(0.75, step, 35).map((e) => e.onNote)).toEqual([false, true, false, true]);
+    // 3/16: the first three fall between.
+    expect(echoesOf(0.375, step, 35).map((e) => e.onNote)).toEqual([false, false, false, true]);
+    // The Studio keeps 1/1000 beat: 0.333 still reads as a triplet.
+    expect(echoesOf(0.333, step, 35).map((e) => e.onNote)).toEqual([false, false, true, false]);
+    expect(echoesOf(0.375, step, 50)[2].level).toBeCloseTo(0.25);
+  });
+});
