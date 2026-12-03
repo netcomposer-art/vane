@@ -11,6 +11,7 @@
   --vane-tone-4: color-mix(in srgb, var(--vane-indigo) 25%, var(--nc-ui-module-bg-stack-1));
   --vane-brass: color-mix(in srgb, var(--nc-ui-instrument-nyx) 40%, var(--nc-ui-text-sub));
   --vane-parchment: color-mix(in srgb, var(--vane-brass) 14%, var(--nc-ui-module-bg-stack-1));
+  --vane-wash: color-mix(in srgb, var(--vane-indigo) 10%, var(--nc-ui-module-bg-stack-1));
   --vane-row-pad: var(--nc-ui-space-20);
   --vane-grid: minmax(calc(var(--nc-ui-space-64) * 2), 1.1fr)
     minmax(calc(var(--nc-ui-space-64) * 3), 1.6fr) minmax(var(--nc-ui-space-64), 0.55fr)
@@ -1097,4 +1098,129 @@
 .vane-plays-to > :last-child {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+/* Living lanes (Peter, 2026-12-03, mockup "VANE — A · Living lanes", approved): the selected arp lane opened under the
+   table: who it is, its notes on a key strip and a roll, one sentence, the seven sliders as pictures with words. */
+.vane-open {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nc-ui-space-20);
+  padding: var(--nc-ui-space-20) var(--nc-ui-space-24) var(--nc-ui-space-24) var(--nc-ui-space-28);
+  background: var(--nc-ui-module-bg-stack-1);
+  border: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+  box-shadow: inset var(--nc-ui-space-4) 0 0 var(--vane-lane, var(--vane-indigo));
+}
+.vane-open[hidden] {
+  display: none;
+}
+.vane-open-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr) minmax(0, 1.2fr);
+  gap: var(--nc-ui-space-28);
+  align-items: start;
+}
+.vane-open-id,
+.vane-open-words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nc-ui-space-8);
+  min-width: 0;
+}
+.vane-open-name {
+  font-size: var(--nc-ui-font-size-lg);
+  font-weight: var(--nc-ui-control-weight);
+  color: var(--nc-ui-text);
+}
+.vane-open-name .vane-swatch {
+  margin-right: var(--nc-ui-space-10);
+}
+.vane-open-roll {
+  display: block;
+  width: 100%;
+  height: calc(var(--nc-ui-space-64) * 3.3);
+  border: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+  background: var(--nc-ui-surface-raised);
+}
+.vane-open-sentence {
+  margin: 0;
+  font-size: var(--nc-ui-font-size-md);
+  line-height: var(--nc-ui-leading-body);
+  color: var(--nc-ui-text);
+}
+/* the words a slider sets: ink, underlined in the lane's colour (Indigo text only at full strength) */
+.vane-open-key {
+  text-decoration: underline;
+  text-decoration-color: var(--vane-lane, var(--vane-indigo));
+  text-decoration-thickness: var(--nc-ui-space-2);
+  text-underline-offset: var(--nc-ui-space-4);
+}
+.vane-open-now {
+  font-family: var(--nc-ui-font-readout);
+}
+.vane-open-pics {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--nc-ui-space-20);
+  padding-top: var(--nc-ui-space-16);
+  border-top: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+}
+.vane-open-pic {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: var(--nc-ui-space-6);
+  min-width: 0;
+}
+.vane-open-pic:focus-visible {
+  outline: var(--nc-ui-focus-width) solid var(--nc-ui-focus-ring);
+  outline-offset: var(--nc-ui-control-gap);
+}
+.vane-open-pic-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.vane-pic {
+  width: 100%;
+  height: var(--nc-ui-space-40);
+}
+.vane-pic-line {
+  fill: none;
+  stroke: var(--vane-tone-1);
+  stroke-width: var(--nc-ui-space-2);
+  vector-effect: non-scaling-stroke;
+}
+.vane-pic-on {
+  fill: var(--vane-tone-1);
+}
+.vane-pic-off {
+  fill: var(--nc-ui-divider);
+}
+.vane-open-word {
+  font-size: var(--nc-ui-font-size-sm);
+  color: var(--nc-ui-text);
+}
+@media (max-width: 900px) {
+  .vane-open-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vane-open-pics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* A lane's swatch is lit while it sounds (motion only where something plays; still with reduced motion). */
+.vane-row .vane-swatch {
+  opacity: 0.45;
+  transition: opacity 0.08s linear;
+}
+.vane-row .vane-swatch[data-on] {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vane-row .vane-swatch {
+    opacity: 1;
+    transition: none;
+  }
 }
