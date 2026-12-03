@@ -126,8 +126,12 @@
 .vane-row:nth-child(odd) {
   background: var(--nc-ui-module-bg-stack-1);
 }
-.vane-row[data-selected] {
-  box-shadow: inset var(--nc-ui-border-thick) 0 0 var(--nc-ui-text);
+/* The lane you're on (Peter, 2026-12-02: "a light/unsaturated version of the VANE indigo"): a pale Indigo wash and an
+   Indigo bar at its left edge, on either stripe, light or dark. */
+.vane-row[data-selected],
+.vane-row[data-selected]:nth-child(odd) {
+  background: color-mix(in srgb, var(--vane-indigo) 13%, var(--nc-ui-module-bg-stack-1));
+  box-shadow: inset var(--nc-ui-space-4) 0 0 var(--vane-indigo);
 }
 .vane-row[data-muted] .vane-sliders {
   opacity: var(--nc-ui-opacity-40);
