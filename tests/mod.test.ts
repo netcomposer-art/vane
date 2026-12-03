@@ -62,3 +62,25 @@ describe("Shake events", () => {
     expect(rotateStep({ ...l, rotate: 2 / 3 }).rotate).toBe(0);
   });
 });
+
+describe("PETRA's drums in the Modulation (Peter, 2026-12-03, approved)", () => {
+  it("drum rows keep their amounts and shapes; read at a beat, never in the situation's offsets", async () => {
+    const { HitTrack } = await import("@netcomposer/nc-notes");
+    const { drumValues, drumsUsed, shapeOf } = await import("../src/mod");
+    const m = sanitizeMod({
+      amounts: { "hits:kick": { velocity: 0.6 }, "hits:cowbell": { gate: 1 } },
+      shapes: { kick: { shape: "hit", decay: 0.25 }, cowbell: { shape: "step" } },
+    });
+    expect(m.amounts["hits:kick"]).toEqual({ velocity: 0.6 });
+    expect(Object.keys(m.amounts)).toEqual(["hits:kick"]);
+    expect(shapeOf(m, "kick").decay).toBe(0.25);
+    expect(drumsUsed(m)).toEqual(["hits:kick"]);
+    const t = new HitTrack();
+    t.add([{ beat: 1, voice: "kick", velocity: 1 }]);
+    const on = drumValues(m, t, 1);
+    expect(on["hits:kick"]).toBe(1);
+    expect(offsets(m, on, "drums")).toEqual({ velocity: 0.3 });
+    expect(offsets(m, on, "situation")).toEqual({});
+    expect(offsets(m, drumValues(m, t, 0.9), "drums").velocity ?? 0).toBe(0);
+  });
+});

@@ -12,6 +12,16 @@
  * Pure: the page feeds signals and the place in, and applies the result.
  */
 import { type LatLon, SHELTER_ISLAND, field, placeSound } from "@netcomposer/meridian";
+import {
+  DEFAULT_HIT_SHAPE,
+  DRUM_VOICES,
+  type HitShape,
+  type HitTrack,
+  type HitVoice,
+  hitVoiceLabel,
+  isHitVoice,
+  sanitizeHitShape,
+} from "@netcomposer/nc-notes";
 import { SLIDERS, type SliderKey } from "./sliders";
 
 export const ARIA_SOURCES = ["energy", "tiltX", "tiltY", "heading"] as const;
@@ -21,16 +31,33 @@ export const LFO_SOURCES = ["lfo1", "lfo2", "lfo3", "lfo4"] as const;
 export type AriaSource = (typeof ARIA_SOURCES)[number];
 export type PlaceSource = (typeof PLACE_SOURCES)[number];
 export type LfoSource = (typeof LFO_SOURCES)[number];
-export type ModSource = AriaSource | PlaceSource | LfoSource;
+/**
+ * PETRA's drums (Peter, 2026-12-03, "VANE — PETRA's drums in Modulation", approved): `hits:<voice>` and `hits:any`
+ * (nc-notes drum-hits.ts). Each drum row has one shape (Hit or Step) and is read at each note's own beat.
+ */
+export type DrumSource = `hits:${HitVoice}`;
+export const DRUM_SOURCES: readonly DrumSource[] = [
+  ...DRUM_VOICES.map((v) => `hits:${v.id}` as DrumSource),
+  "hits:any",
+];
+export type ModSource = AriaSource | PlaceSource | LfoSource | DrumSource;
 export const MOD_SOURCES: readonly ModSource[] = [
   ...ARIA_SOURCES,
   ...PLACE_SOURCES,
   ...LFO_SOURCES,
+  ...DRUM_SOURCES,
 ];
 export const isLfo = (s: string): s is LfoSource => (LFO_SOURCES as readonly string[]).includes(s);
 export const lfoIndex = (s: LfoSource) => Number(s.slice(3)) - 1;
+export const isDrum = (s: string): s is DrumSource =>
+  s.startsWith("hits:") && isHitVoice(s.slice(5));
+export const drumVoice = (s: DrumSource) => s.slice(5) as HitVoice;
 
 export const SOURCE_NAMES: Record<ModSource, string> = {
+  ...(Object.fromEntries(DRUM_SOURCES.map((d) => [d, hitVoiceLabel(drumVoice(d))])) as Record<
+    DrumSource,
+    string
+  >),
   energy: "Energy",
   tiltX: "Tilt across",
   tiltY: "Tilt forward",
@@ -70,6 +97,8 @@ export interface ModState {
   lane: number | null;
   /** Amounts −1…1 by source and slider (absent: 0). */
   amounts: Partial<Record<ModSource, Partial<Record<SliderKey, number>>>>;
+  /** Each drum row's shape (absent: nc-notes DEFAULT_HIT_SHAPE, Hit 1/8). */
+  shapes?: Partial<Record<HitVoice, HitShape>>;
   event: ModEvent;
   response: ModResponse;
 }
@@ -96,9 +125,14 @@ export function sanitizeMod(raw: unknown): ModState {
       }
     }
   }
+  const shapes: Partial<Record<HitVoice, HitShape>> = {};
+  if (r.shapes && typeof r.shapes === "object")
+    for (const [v, sh] of Object.entries(r.shapes as Record<string, unknown>))
+      if (isHitVoice(v)) shapes[v] = sanitizeHitShape(sh);
   return {
     lane: typeof r.lane === "number" && Number.isInteger(r.lane) ? r.lane : null,
     amounts,
+    ...(Object.keys(shapes).length ? { shapes } : {}),
     event: MOD_EVENTS.some((e) => e.value === r.event) ? (r.event as ModEvent) : DEFAULT_MOD.event,
     response: MOD_RESPONSES.some((e) => e.value === r.response)
       ? (r.response as ModResponse)
@@ -141,19 +175,37 @@ export function placeValues(p: LatLon, amount = 1): Record<PlaceSource, number> 
   };
 }
 
+/** A drum row's shape. */
+export const shapeOf = (m: ModState, v: HitVoice): HitShape => m.shapes?.[v] ?? DEFAULT_HIT_SHAPE;
+export function setShape(m: ModState, v: HitVoice, shape: HitShape): ModState {
+  return { ...m, shapes: { ...(m.shapes ?? {}), [v]: sanitizeHitShape(shape) } };
+}
+/** The drum rows that move something. */
+export function drumsUsed(m: ModState): DrumSource[] {
+  return DRUM_SOURCES.filter((d) => Object.values(m.amounts[d] ?? {}).some((a) => !!a));
+}
+/** Each used drum row's value at `beat` under its shape (Hit 0…1, Step −1…1). */
+export function drumValues(m: ModState, hits: HitTrack, beat: number): SourceValues {
+  const v: SourceValues = {};
+  for (const d of drumsUsed(m)) v[d] = hits.value(drumVoice(d), shapeOf(m, drumVoice(d)), beat);
+  return v;
+}
+
 /**
  * How far each slider moves now (−0.5…0.5 of its travel at most): Σ amount × source. `only`: just the Global LFOs
- * ("lfo", never smoothed: they are already the shape the player set) or just ARIA and Place ("situation").
+ * ("lfo", never smoothed: they are already the shape the player set), just ARIA and Place ("situation"), or just
+ * PETRA's drums ("drums", read at each note's beat, never smoothed or held).
  */
 export function offsets(
   m: ModState,
   values: SourceValues,
-  only?: "lfo" | "situation",
+  only?: "lfo" | "situation" | "drums",
 ): Partial<Record<SliderKey, number>> {
   const out: Partial<Record<SliderKey, number>> = {};
   for (const s of MOD_SOURCES) {
     if (only === "lfo" && !isLfo(s)) continue;
-    if (only === "situation" && isLfo(s)) continue;
+    if (only === "situation" && (isLfo(s) || isDrum(s))) continue;
+    if (only === "drums" && !isDrum(s)) continue;
     const v = values[s];
     const row = m.amounts[s];
     if (v === null || v === undefined || !row) continue;

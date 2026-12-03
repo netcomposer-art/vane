@@ -35,6 +35,7 @@ import {
 } from "@netcomposer/nc-notes";
 import { parseSituationMessage } from "@netcomposer/nc-situation";
 import { createSlider } from "@netcomposer/nc-ui";
+import { type HitShapeHandle, createHitShape } from "@netcomposer/nc-ui/hit-shape";
 import {
   CHORD_KINDS,
   type Catch,
@@ -68,6 +69,7 @@ import {
   droneOpens,
   droneSourceName,
   droneSourceShort,
+  hitShapeText,
   insertModKey,
   lfoUses,
   modBand,
@@ -79,6 +81,8 @@ import { Keys, type PlayedLike } from "./keys";
 import {
   ARIA_SOURCES,
   type AriaSource,
+  DRUM_SOURCES,
+  type DrumSource,
   LFO_SOURCES,
   type LfoSource,
   MOD_EVENTS,
@@ -91,6 +95,10 @@ import {
   SOURCE_NAMES,
   type SourceValues,
   ariaValue,
+  drumValues,
+  drumVoice,
+  drumsUsed,
+  isDrum,
   isLfo,
   isPlace,
   lfoIndex,
@@ -99,6 +107,8 @@ import {
   opens,
   placeValues,
   setAmount,
+  setShape,
+  shapeOf,
   smooth,
 } from "./mod";
 import {
@@ -238,28 +248,68 @@ const transport = (): TransportLike => clock?.transport ?? STOPPED;
 const hits = new HitTrack();
 let hitsKnownTo = Number.NEGATIVE_INFINITY;
 let hitsHeard = "";
-host?.onHits?.((raw) => {
-  const m = sanitizeHitsMessage(raw);
-  if (!m) return;
-  hits.take(m);
-  if (m.kind === "hits-off") hitsKnownTo = m.atBeat ?? Number.NEGATIVE_INFINITY;
-  else if (m.to !== undefined) hitsKnownTo = m.to;
-  // The drums heard changed: the Rate lists show it.
-  const heard = hits
-    .heard(transport().running ? transport().beatAt(sharedNow()) : hitsKnownTo)
-    .join();
-  if (heard !== hitsHeard) {
-    hitsHeard = heard;
-    for (const o of document.querySelectorAll<HTMLOptionElement>("option[data-hits]"))
-      o.textContent = hitRateLabel(o.dataset.hits as HitVoice);
-  }
-});
+// Listened to once the page is built: the bus hands over its recent hits at once.
+setTimeout(
+  () =>
+    host?.onHits?.((raw) => {
+      const m = sanitizeHitsMessage(raw);
+      if (!m) return;
+      hits.take(m);
+      if (m.kind === "hits-off") hitsKnownTo = m.atBeat ?? Number.NEGATIVE_INFINITY;
+      else if (m.to !== undefined) hitsKnownTo = m.to;
+      // The drums heard changed: the Rate lists show it.
+      const heard = hits
+        .heard(transport().running ? transport().beatAt(sharedNow()) : hitsKnownTo)
+        .join();
+      if (heard !== hitsHeard) {
+        hitsHeard = heard;
+        for (const o of document.querySelectorAll<HTMLOptionElement>("option[data-hits]"))
+          o.textContent = hitRateLabel(o.dataset.hits as HitVoice);
+        // The Modulation's drum rows follow what plays.
+        if (view === "mod") paintMod();
+      }
+    }),
+  0,
+);
 /** "Hat closed · 8 / bar" (or "· silent"), for the Rate list. */
 function hitRateLabel(voice: HitVoice): string {
   const t = transport();
   const beat = t.running ? t.beatAt(sharedNow()) : hitsKnownTo;
   const n = Number.isFinite(beat) ? hits.perBar(voice, beat) : 0;
   return `${hitVoiceLabel(voice)} · ${n ? `${n} / bar` : "silent"}`;
+}
+
+/** A lane PETRA's drums move reads them on this grid (beats): every note on a 1/16, 1/32 or triplet takes its own beat. */
+const DRUM_SLICE = 1 / 48;
+
+/** The beat the drums are read at for the lists: now while playing, else where the drum last told. */
+function drumBeat(): number {
+  const t = transport();
+  return t.running ? t.beatAt(sharedNow()) : hitsKnownTo;
+}
+/** Hits of a drum source in the last 4 beats. */
+function drumPerBar(d: DrumSource): number {
+  const beat = drumBeat();
+  return Number.isFinite(beat) ? hits.perBar(drumVoice(d), beat) : 0;
+}
+/** Every drum, the ones playing first, then the silent, then Any hit. */
+function drumOrder(): DrumSource[] {
+  const list = DRUM_SOURCES.filter((d) => d !== "hits:any");
+  return [
+    ...list.filter((d) => drumPerBar(d) > 0),
+    ...list.filter((d) => drumPerBar(d) === 0),
+    "hits:any",
+  ];
+}
+/** "Kick · 4 / bar", "Rim · silent". */
+function drumListLabel(d: DrumSource): string {
+  const n = drumPerBar(d);
+  return `${SOURCE_NAMES[d]} · ${n ? `${n} / bar` : "silent"}`;
+}
+/** The matrix's drum rows: the drums playing now, any drum a row still moves, and Any hit. */
+function drumRows(): DrumSource[] {
+  const used = new Set(drumsUsed(state.mod));
+  return DRUM_SOURCES.filter((d) => d === "hits:any" || used.has(d) || drumPerBar(d) > 0);
 }
 
 const driver = new Driver({
@@ -301,6 +351,7 @@ function bpmAt(t: TransportLike, beat: number): number {
 /** Where every Mod source is at shared time `at` (on beat `beat`). */
 function sourcesAt(beat: number, at: number): DroneSourcesNow {
   return {
+    hits: host?.onHits ? hits : null,
     lfos: globalLfos,
     beat,
     seconds: audioSeconds(at),
@@ -482,6 +533,7 @@ let routed = new Set<string>();
 /** Each lane as it plays now: its sliders moved by the modulation (live offsets), never past their ends. */
 function syncDriver(): void {
   const heard = audible(state);
+  const drumsOn = drumsUsed(state.mod).length > 0;
   const specs: LaneSpec[] = state.lanes.map((l) => {
     const off = live.get(l.id);
     const playing = off
@@ -490,14 +542,36 @@ function syncDriver(): void {
           ...Object.fromEntries(SLIDERS.map((k) => [k, moved(l[k], off[k] ?? 0)])),
         }
       : l;
+    const notes = keys.notes(l.keysFrom, l.hold);
+    // PETRA's drums (Peter, 2026-12-03, approved): read at each note's own beat, on top of the live offsets.
+    const drums =
+      drumsOn && l.kind === "arp" && (state.mod.lane === null || state.mod.lane === l.id);
     return {
       id: l.id,
       target: l.target,
       on: heard.has(l.id),
       level: gainFromFader(l.level),
       quiet: state.catcher.silent,
-      settings: laneSettings(playing, keys.notes(l.keysFrom, l.hold)),
+      settings: laneSettings(playing, notes),
       clock: l.kind === "arp" ? l.clock : null,
+      ...(drums
+        ? {
+            slice: DRUM_SLICE,
+            modulate: (beat: number) => {
+              const d = offsets(state.mod, drumValues(state.mod, hits, beat), "drums");
+              const p = {
+                ...l,
+                ...Object.fromEntries(
+                  SLIDERS.map((k) => [
+                    k,
+                    moved(l[k], Math.max(-0.5, Math.min(0.5, (off?.[k] ?? 0) + (d[k] ?? 0)))),
+                  ]),
+                ),
+              };
+              return { settings: laneSettings(p, notes), level: gainFromFader(l.level) };
+            },
+          }
+        : {}),
       ...(l.kind === "drone" && perNote(l)
         ? {
             modulate: (beat: number) => {
@@ -1308,6 +1382,10 @@ function modSourceOptions(key: string, picked: DroneSource) {
   for (const s of ARIA_SOURCES) out.push({ value: s, label: SOURCE_NAMES[s], group: "ARIA" });
   for (const s of PLACE_SOURCES)
     if (droneOpens(s, key)) out.push({ value: s, label: SOURCE_NAMES[s], group: "Place" });
+  // PETRA's drums (Peter, 2026-12-03, approved): the ones playing first, with their hits per bar.
+  if (host?.onHits || isDrum(picked))
+    for (const d of drumOrder())
+      out.push({ value: d, label: drumListLabel(d), group: "PETRA · the drums" });
   return out;
 }
 
@@ -1411,8 +1489,43 @@ function withMod(
     },
   );
   depth.classList.add("vane-bipolar", "vane-mod-depth-slider");
-  return h("div", { class: "vane-mod-cell" }, slider, row, depth);
+  if (!isDrum(line.src)) return h("div", { class: "vane-mod-cell" }, slider, row, depth);
+  // A drum line: its shape one line under, opening the shape controls in place.
+  const v = drumVoice(line.src);
+  const shapeKey = `${id}|${key}`;
+  const open = droneShapesOpen.has(shapeKey);
+  const toggle = h(
+    "button",
+    {
+      type: "button",
+      class: "vane-drum-shape-toggle",
+      "aria-expanded": String(open),
+      "data-vane": `mod-${key}-shape`,
+    },
+    hitShapeText(line.hit),
+  );
+  const shape = createHitShape({
+    id: `vane-${id}-${key}-hit`,
+    shape: line.hit ?? shapeOf(state.mod, v),
+    voice: SOURCE_NAMES[line.src],
+    onChange: (next) => {
+      const cur = lane(id);
+      setLane(id, { mods: setDroneMod(cur.mods, key, { hit: next }) }, false);
+      toggle.textContent = hitShapeText(next);
+    },
+  });
+  shape.el.hidden = !open;
+  toggle.addEventListener("click", () => {
+    const now = !droneShapesOpen.has(shapeKey);
+    if (now) droneShapesOpen.add(shapeKey);
+    else droneShapesOpen.delete(shapeKey);
+    shape.el.hidden = !now;
+    toggle.setAttribute("aria-expanded", String(now));
+  });
+  return h("div", { class: "vane-mod-cell" }, slider, row, depth, toggle, shape.el);
 }
+/** The Drone Mod lines whose drum shape is open (lane|key). */
+const droneShapesOpen = new Set<string>();
 function modKeyLabel(key: string): string {
   return (DRONE_MOD_KEYS as readonly string[]).includes(key)
     ? MOD_KEY_NAMES[key as DroneModKey]
@@ -2754,6 +2867,164 @@ function modCell(s: ModSource, k: SliderKey, index: number): HTMLElement {
   return cell;
 }
 
+// ---- PETRA's drums in the Modulation (Peter, 2026-12-03, "VANE — PETRA's drums in Modulation", approved)
+
+/** The drum row whose shape the panel shows. */
+let drumSel: HitVoice = "kick";
+/** Each drum's last-bar ticks in the Sources, and the shape panel's plot (painted each frame). */
+const drumTicks = new Map<DrumSource, { g: SVGGElement; text: HTMLElement; key: string }>();
+let drumShape: { voice: HitVoice; handle: HitShapeHandle } | null = null;
+
+/** A drum row's name: a button that shows its shape and opens it in the panel. */
+function drumName(d: DrumSource): HTMLElement {
+  const v = drumVoice(d);
+  const b = h(
+    "button",
+    {
+      type: "button",
+      class: "vane-mod-name vane-drum-name",
+      "data-drum": v,
+      "aria-pressed": String(v === drumSel),
+      title: "Shape this drum's row",
+    },
+    SOURCE_NAMES[d],
+    h("span", { class: "vane-sub vane-drum-shape-text" }, hitShapeText(shapeOf(state.mod, v))),
+  );
+  b.addEventListener("click", () => {
+    drumSel = v;
+    paintMod();
+  });
+  return b;
+}
+
+const SVGNS = "http://www.w3.org/2000/svg";
+/** The PETRA block: each drum playing (its last bar, hits per bar), then the selected row's shape. */
+function drumBlock(rows: readonly DrumSource[]): HTMLElement {
+  drumTicks.clear();
+  const playing = DRUM_SOURCES.filter((d) => d !== "hits:any" && drumPerBar(d) > 0);
+  const lines = playing.map((d) => {
+    const svg = document.createElementNS(SVGNS, "svg");
+    svg.setAttribute("viewBox", "0 0 160 14");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("aria-hidden", "true");
+    svg.classList.add("vane-drum-ticks");
+    const base = document.createElementNS(SVGNS, "line");
+    base.setAttribute("x1", "0");
+    base.setAttribute("x2", "160");
+    base.setAttribute("y1", "13.5");
+    base.setAttribute("y2", "13.5");
+    const g = document.createElementNS(SVGNS, "g");
+    svg.append(base, g);
+    const text = h("span", { class: "vane-meter-value" }, "");
+    drumTicks.set(d, { g, text, key: "" });
+    return h(
+      "div",
+      { class: "vane-meter-row" },
+      h("span", { class: "vane-meter-name" }, SOURCE_NAMES[d]),
+      svg,
+      text,
+    );
+  });
+  const v = drumSel;
+  const d = `hits:${v}` as DrumSource;
+  const handle = createHitShape({
+    id: `vane-drum-${v}`,
+    shape: shapeOf(state.mod, v),
+    voice: SOURCE_NAMES[d],
+    markColor: "var(--vane-indigo)",
+    onChange: (next) => {
+      setMod(setShape(state.mod, v, next), false);
+      const btn = modView.querySelector<HTMLElement>(`.vane-drum-name[data-drum="${v}"]`);
+      if (btn?.firstChild)
+        btn.firstChild.textContent = `${SOURCE_NAMES[d]} · ${hitShapeText(next)}`;
+      syncDriver();
+    },
+  });
+  drumShape = rows.includes(d) ? { voice: v, handle } : null;
+  return h(
+    "div",
+    { class: "vane-src", "data-vane": "drums" },
+    sourceHead(
+      "PETRA · the drums",
+      h("span", { class: "vane-mono" }, playing.length ? "Rhythm · playing" : "Nothing playing"),
+    ),
+    ...lines,
+    h(
+      "p",
+      { class: "vane-note" },
+      "The last bar of each drum in the pattern. A drum that isn't playing moves nothing.",
+    ),
+    ...(drumShape
+      ? [
+          h(
+            "div",
+            { class: "vane-drum-panel", "data-vane": "drum-shape" },
+            h(
+              "div",
+              { class: "vane-src-head" },
+              h("span", { class: "vane-label" }, `${SOURCE_NAMES[d]} · shape`),
+              h("span", { class: "vane-sub" }, "for its whole row"),
+            ),
+            handle.el,
+          ),
+        ]
+      : []),
+  );
+}
+
+/** Each frame: every drum's last bar, and the shape panel's bar with the notes its row moves. */
+function paintDrums(): void {
+  if (!drumTicks.size && !drumShape) return;
+  const beat = drumBeat();
+  if (!Number.isFinite(beat)) return;
+  const start = Math.floor(beat / 4) * 4 - 4;
+  for (const [d, t] of drumTicks) {
+    const key = `${hits.version}|${start}`;
+    if (t.key === key) continue;
+    t.key = key;
+    const list = hits.between(drumVoice(d), start, start + 4);
+    t.g.replaceChildren(
+      ...list.map((x) => {
+        const r = document.createElementNS(SVGNS, "rect");
+        r.setAttribute("x", (((x.beat - start) / 4) * 158).toFixed(1));
+        r.setAttribute("y", String(13 - (4 + 6 * x.velocity)));
+        r.setAttribute("width", "2");
+        r.setAttribute("height", String(4 + 6 * x.velocity));
+        return r;
+      }),
+    );
+    t.text.textContent = `${list.length} / bar`;
+  }
+  if (drumShape) {
+    const v = drumShape.voice;
+    const shape = shapeOf(state.mod, v);
+    const lanes = state.mod.lane === null ? null : state.mod.lane;
+    const notes = driver.sent
+      .filter(
+        (n) =>
+          n.beat >= start &&
+          n.beat < start + 4 &&
+          (lanes === null || n.lane === lanes) &&
+          n.lane !== HARVEST_ID,
+      )
+      .filter((n, i, all) => lanes !== null || n.lane === all[0]?.lane)
+      .map((n) => {
+        const x = hits.value(v, shape, n.beat);
+        return { beat: n.beat, value: shape.shape === "step" ? (x + 1) / 2 : x };
+      });
+    drumShape.handle.plot(
+      hits.between(v, start, start + 4),
+      start,
+      (b) => {
+        const x = hits.value(v, shape, b);
+        return shape.shape === "step" ? x : x;
+      },
+      `${hits.version}|${notes.length}`,
+      notes,
+    );
+  }
+}
+
 function paintMod(): void {
   meters.clear();
   // ARIA
@@ -2850,21 +3121,32 @@ function paintMod(): void {
     h("span", {}),
     ...SLIDERS.map((k) => h("span", {}, k[0].toUpperCase() + k.slice(1))),
   );
-  const rows = MOD_SOURCES.map((src) =>
+  const drums = host?.onHits || drumsUsed(state.mod).length ? drumRows() : [];
+  if (drums.length && !drums.some((d) => drumVoice(d) === drumSel)) drumSel = drumVoice(drums[0]);
+  const rows = [...MOD_SOURCES.filter((src) => !isDrum(src)), ...drums].map((src) =>
     h(
       "div",
       {
         class: "vane-mod-grid vane-mod-row",
-        "data-group": isPlace(src) ? "place" : isLfo(src) ? "lfo" : "aria",
-        "data-first": String(src === PLACE_SOURCES[0] || src === LFO_SOURCES[0]),
+        "data-group": isDrum(src) ? "drum" : isPlace(src) ? "place" : isLfo(src) ? "lfo" : "aria",
+        "data-first": String(
+          src === PLACE_SOURCES[0] || src === LFO_SOURCES[0] || src === drums[0],
+        ),
+        ...(isDrum(src) && drumVoice(src) === drumSel ? { "data-selected": "" } : {}),
       },
-      h(
-        "span",
-        { class: "vane-mod-name" },
-        SOURCE_NAMES[src],
-        " ",
-        h("span", { class: "vane-sub" }, isPlace(src) ? "Place" : isLfo(src) ? "Studio" : "ARIA"),
-      ),
+      isDrum(src)
+        ? drumName(src)
+        : h(
+            "span",
+            { class: "vane-mod-name" },
+            SOURCE_NAMES[src],
+            " ",
+            h(
+              "span",
+              { class: "vane-sub" },
+              isPlace(src) ? "Place" : isLfo(src) ? "Studio" : "ARIA",
+            ),
+          ),
       ...SLIDERS.map((k, i) => modCell(src, k, i)),
     ),
   );
@@ -2904,6 +3186,7 @@ function paintMod(): void {
       ariaBlock,
       placeBlock,
       lfoBlock,
+      ...(drums.length ? [drumBlock(drums)] : []),
     ),
     moves,
   );
@@ -3081,6 +3364,7 @@ const frame = (ts: number) => {
     drawWeave();
     paintModBands(true);
   } else if (view === "catch") drawCatch();
+  else if (view === "mod") paintDrums();
   if (ts - lastStatus > 250) {
     lastStatus = ts;
     paintStatus();

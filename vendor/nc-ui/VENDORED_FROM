@@ -1,1 +1,2 @@
 37a9b64 https://github.com/netcomposer-art/nc-ui (main)
+Added: src/primitives/hit-shape.js (+ .d.ts) from nc-ui (PETRA drums in Modulation, 2026-12-03); self-contained, imports nothing else.

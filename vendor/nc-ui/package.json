@@ -32,6 +32,10 @@
   "main": "./src/index.js",
   "types": "./src/index.d.ts",
   "exports": {
+    "./hit-shape": {
+      "types": "./src/primitives/hit-shape.d.ts",
+      "import": "./src/primitives/hit-shape.js"
+    },
     ".": {
       "types": "./src/index.d.ts",
       "import": "./src/index.js"

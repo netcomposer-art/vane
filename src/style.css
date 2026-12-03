@@ -951,3 +951,68 @@
   line-height: 1.8;
   color: var(--nc-ui-text-sub);
 }
+
+/* PETRA's drums in the Modulation (Peter, 2026-12-03, "VANE — PETRA's drums in Modulation", approved). A drum row's
+   name is a quiet button (its shape under it); the row whose shape shows is a shade darker. */
+.vane-drum-name {
+  all: unset;
+  display: flex;
+  flex-direction: column;
+  gap: var(--nc-ui-space-2);
+  min-width: 0;
+  cursor: pointer;
+  font-size: var(--nc-ui-font-size-sm);
+  color: var(--nc-ui-text);
+}
+.vane-drum-name .vane-sub {
+  font-size: var(--nc-ui-font-size-2xs);
+  color: var(--nc-ui-text-sub);
+}
+.vane-drum-name:focus-visible {
+  outline: var(--nc-ui-focus-width) solid var(--nc-ui-text);
+  outline-offset: var(--nc-ui-space-2);
+}
+.vane-mod-row[data-group="drum"][data-selected] {
+  background: var(--nc-ui-module-bg-stack-1);
+}
+.vane-drum-ticks {
+  display: block;
+  width: 100%;
+  height: var(--nc-ui-space-14);
+}
+.vane-drum-ticks line {
+  stroke: var(--nc-ui-divider);
+  stroke-width: 1;
+}
+.vane-drum-ticks rect {
+  fill: var(--nc-ui-instrument-petra);
+}
+.vane-drum-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nc-ui-space-14);
+  padding: var(--nc-ui-space-20);
+  background: var(--nc-ui-module-bg-stack-1);
+}
+.vane-drum-panel .vane-src-head {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.vane-drum-shape-toggle {
+  all: unset;
+  cursor: pointer;
+  justify-self: start;
+  font-size: var(--nc-ui-font-size-2xs);
+  letter-spacing: var(--nc-ui-label-tracking);
+  text-transform: uppercase;
+  color: var(--nc-ui-text-sub);
+}
+.vane-drum-shape-toggle[aria-expanded="true"] {
+  color: var(--nc-ui-text);
+}
+.vane-drum-shape-toggle:focus-visible {
+  outline: var(--nc-ui-focus-width) solid var(--nc-ui-text);
+}
+.vane-mod-cell .nc-ui-hit-shape[hidden] {
+  display: none;
+}
