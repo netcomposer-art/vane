@@ -1201,14 +1201,31 @@ function selectLane(id: number): void {
   }
   // The lane's row stays where it is on screen as the panel moves to it: the press that selected it lands on it.
   const row = table.querySelector<HTMLElement>(`.vane-row[data-lane="${id}"]`);
-  const before = row?.getBoundingClientRect().top;
+  const before = row ? screenTop(row) : undefined;
   paintOpen();
   paintDetail();
   placeOpen();
-  const after = row?.getBoundingClientRect().top;
-  if (before !== undefined && after !== undefined && Math.abs(after - before) > 1)
-    keepInView(after - before);
+  if (row && before !== undefined) {
+    const settle = () => {
+      const dy = screenTop(row) - before;
+      if (Math.abs(dy) > 0.5) keepInView(dy);
+    };
+    settle();
+    // Again once the Studio has fitted its panel to VANE's new height.
+    requestAnimationFrame(() => requestAnimationFrame(settle));
+  }
   paintStatus();
+}
+/** An element's top on the screen: in the Studio's page when VANE is in its panel, else in this page. */
+function screenTop(el: HTMLElement): number {
+  let top = el.getBoundingClientRect().top;
+  try {
+    const frame = window.frameElement as HTMLElement | null;
+    if (frame) top += frame.getBoundingClientRect().top;
+  } catch {
+    // not the Studio's page
+  }
+  return top;
 }
 /** Scroll by `dy` wherever this page scrolls: its own window, or the Studio's panel around it. */
 function keepInView(dy: number): void {
