@@ -56,6 +56,7 @@ import {
   hzText,
   noteMoveText,
   rateText,
+  sendPlace,
   sendText,
 } from "./drone";
 import {
@@ -1336,7 +1337,7 @@ function pushFilter(l: LaneState, at?: number): void {
 function pushSends(l: LaneState): void {
   if (l.kind !== "drone" || !l.target) return;
   try {
-    host?.setMixSends?.(l.target, { a: l.reverb, b: l.delay });
+    host?.setMixSends?.(l.target, { a: sendPlace(l.reverb), b: sendPlace(l.delay) });
   } catch {
     // an older Studio
   }
