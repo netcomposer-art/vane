@@ -48,10 +48,15 @@ import {
 import { type ClockLike, followClock } from "./clock-follow";
 import { AHEAD_S, Driver, type LaneSpec, type Sent, TICK_MS, type TransportLike } from "./driver";
 import {
+  DELAY_TIMES,
   DRONE_FILTERS,
   RATE_SNAPS,
   cutoffHz,
+  delayTimeOf,
+  delayTimeText,
   droneInterval,
+  droneStepBeats,
+  echoesOf,
   filterParams,
   hzText,
   noteMoveText,
@@ -79,6 +84,14 @@ import {
 } from "./drone-mod";
 import { chainShape, dialToSlider, sliderToDial } from "./inserts";
 import { Keys, type PlayedLike } from "./keys";
+import {
+  laneSentence,
+  poolPhrase,
+  sliderPicture,
+  sliderWord,
+  stepInBar,
+  stepsPerBar,
+} from "./lane-words";
 import {
   ARIA_SOURCES,
   type AriaSource,
@@ -137,6 +150,7 @@ import {
   harvestSettings,
   holdBars,
   laneLabel,
+  lanePool,
   laneSettings,
   levelText,
   nextShape,
@@ -684,6 +698,7 @@ function apply(next: VaneState, rebuild = true): void {
   sync();
   reportUses();
   if (rebuild) paint();
+  else if (view === "lanes") refreshOpen();
 }
 const lane = (id: number) => state.lanes.find((l) => l.id === id)!;
 const setLane = (id: number, patch: Partial<LaneState>, rebuild = true) =>
@@ -820,13 +835,17 @@ const transportRow = h("div", { class: "vane-transport" }, ownPlayButton, status
 const weave = h("section", { class: "vane-weave", "aria-label": "The weave" });
 const table = h("section", { class: "vane-lanes", "aria-label": "Lanes" });
 const detail = h("section", { class: "vane-detail", "aria-label": "Selected lane" });
+const openLane = h("section", {
+  class: "vane-open",
+  "aria-label": "What the selected lane is doing",
+});
 const footer = h(
   "footer",
   { class: "vane-foot" },
   h("span", {}, "Lanes never restart. A change lands on the next step."),
   h("span", {}, `netcomposer.vane.${NN}`),
 );
-const lanesView = h("div", { class: "vane-lanes-view" }, weave, table, detail);
+const lanesView = h("div", { class: "vane-lanes-view" }, weave, table, openLane, detail);
 const modView = h("div", { class: "vane-mod" });
 const catchView = h("div", { class: "vane-catcher" });
 app.append(
@@ -841,8 +860,13 @@ app.append(
 function laneSlider(l: LaneState, key: SliderKey, index: number): HTMLElement {
   const format: Record<SliderKey, (v: number) => string> = {
     shape: (v) => shapeReadout(l, v),
-    density: (v) => (v >= 0.999 ? "every step" : v <= 0.001 ? "silent" : pct(v)),
-    range: (v) => `${(1 + v * 3).toFixed(1)} oct`,
+    // Short enough for the column (Living lanes: the open lane says them in full).
+    density: (v) => {
+      const per = stepsPerBar(lane(l.id));
+      const hits = Math.round(v * per);
+      return hits >= per ? "all" : hits <= 0 ? "silent" : `${hits}/${per}`;
+    },
+    range: (v) => `${+(1 + v * 3).toFixed(1)} oct`,
     rotate: (v) => (v <= 0.001 ? "start" : pct(v)),
     gate: (v) => `${Math.round(10 + v * 90)}%`,
     velocity: (v) => v.toFixed(2),
@@ -880,6 +904,18 @@ function shapeReadout(l: LaneState, v: number): string {
   return `${orderName(l.shapes[lo])} → ${orderName(l.shapes[lo + 1])}`;
 }
 
+/** A lane's tone (1–4) by its place among the lanes (Colour A, Peter 2026-12-03). */
+function laneTone(l: LaneState): number {
+  return (
+    (Math.max(
+      0,
+      state.lanes.findIndex((x) => x.id === l.id),
+    ) %
+      4) +
+    1
+  );
+}
+
 function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
   const selected = l.id === state.selected;
   const name = h(
@@ -890,6 +926,7 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
       "aria-pressed": selected ? "true" : "false",
       title: "Double-click to rename",
     },
+    h("span", { class: "vane-swatch", "aria-hidden": "true" }),
     laneLabel(state, l),
   );
   name.addEventListener("dblclick", () => rename(l.id, name));
@@ -1098,7 +1135,12 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
       "div",
       { class: "vane-cell vane-who" },
       name,
-      l.kind === "drone" ? dronePlays(l, list) : plays,
+      h(
+        "div",
+        { class: "vane-plays-to" },
+        h("span", { class: "vane-to", "aria-hidden": "true" }),
+        l.kind === "drone" ? dronePlays(l, list) : plays,
+      ),
     ),
     ...(l.kind === "drone"
       ? [
@@ -1137,6 +1179,10 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
   // Anywhere in the row selects the lane (Peter, 2026-12-01), without rebuilding it under the pointer.
   row.addEventListener("pointerdown", () => selectLane(l.id), true);
   row.addEventListener("focusin", () => selectLane(l.id));
+  // Colour A: the lane's tone, and where it plays in that instrument's colour.
+  row.style.setProperty("--vane-lane", `var(--vane-tone-${laneTone(l)})`);
+  if (l.target)
+    row.style.setProperty("--vane-to", `var(--nc-ui-instrument-${l.target.split(/[-#]/)[0]})`);
   return row;
 }
 
@@ -1150,6 +1196,7 @@ function selectLane(id: number): void {
     r.toggleAttribute("data-selected", on);
     r.querySelector(".vane-name")?.setAttribute("aria-pressed", String(on));
   }
+  paintOpen();
   paintDetail();
   paintStatus();
 }
@@ -1276,6 +1323,280 @@ function paintDetail(): void {
     textButton("Delete lane", "delete", () => deleteLane(l.id)),
   );
 }
+// ---- Living lanes (Peter, 2026-12-03: "show what's happening in each so the user feels engaged and encouraged to dig
+// deeper"; mockup "VANE — A · Living lanes", approved "Y"; Colour A). Under the table, the selected arp lane: who it
+// is and where it plays, its notes on a key strip and a roll (two bars, played left of now, coming right, faint), one
+// sentence saying what it does, and the seven sliders as pictures with words. A picture's press goes to its slider.
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svg(tag: string, attrs: Record<string, string>): SVGElement {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
+/** The open lane's live parts, for the frame loop. */
+let open: {
+  id: number;
+  roll: HTMLCanvasElement;
+  now: HTMLElement;
+  words: HTMLElement;
+  pics: HTMLElement;
+} | null = null;
+function poolOf(l: LaneState): number[] {
+  return lanePool(l, l.source === "keys" ? keys.notes(l.keysFrom, l.hold) : []);
+}
+function sentenceEl(l: LaneState): HTMLElement {
+  const p = h("p", { class: "vane-open-sentence" });
+  for (const part of laneSentence(l, poolOf(l).length))
+    p.append(
+      part.key ? h("span", { class: "vane-open-key", "data-key": part.key }, part.text) : part.text,
+    );
+  return p;
+}
+function picturesEl(l: LaneState): HTMLElement {
+  const n = poolOf(l).length;
+  return h(
+    "div",
+    { class: "vane-open-pics" },
+    ...SLIDERS.map((k, i) => {
+      const pic = sliderPicture(l, k, n);
+      const art = svg("svg", {
+        viewBox: "0 0 120 40",
+        role: "img",
+        "aria-label": pic.label,
+        class: "vane-pic",
+      });
+      if (pic.path) art.append(svg("path", { d: pic.path, class: "vane-pic-line" }));
+      for (const m of pic.marks)
+        art.append(
+          svg("rect", {
+            x: m.x.toFixed(1),
+            y: m.y.toFixed(1),
+            width: m.w.toFixed(1),
+            height: m.h.toFixed(1),
+            class: m.on ? "vane-pic-on" : "vane-pic-off",
+          }),
+        );
+      const cell = h(
+        "button",
+        {
+          class: "vane-open-pic",
+          type: "button",
+          "data-vane": `pic-${k}`,
+          title: `${k[0].toUpperCase()}${k.slice(1)}: go to its slider`,
+        },
+        h(
+          "span",
+          { class: "vane-open-pic-head" },
+          h("span", { class: "vane-label" }, k[0].toUpperCase() + k.slice(1)),
+          h("span", { class: "vane-sub" }, `K${i + 1}`),
+        ),
+        art,
+        h("span", { class: "vane-open-word" }, sliderWord(l, k, n)),
+      );
+      cell.addEventListener("click", () => document.getElementById(`lane-${l.id}-${k}`)?.focus());
+      return cell;
+    }),
+  );
+}
+function paintOpen(): void {
+  const l = lane(state.selected);
+  openLane.hidden = l.kind !== "arp";
+  if (l.kind !== "arp") {
+    open = null;
+    openLane.replaceChildren();
+    return;
+  }
+  const pool = poolOf(l);
+  const roll = h("canvas", {
+    class: "vane-open-roll",
+    role: "img",
+    "aria-label": `${laneLabel(state, l)}: its notes, two bars around now`,
+  });
+  const now = h("span", { class: "vane-sub vane-open-now", "data-vane": "open-now" });
+  const words = h("div", { class: "vane-open-said" }, sentenceEl(l));
+  const pics = picturesEl(l);
+  openLane.style.setProperty("--vane-lane", `var(--vane-tone-${laneTone(l)})`);
+  openLane.replaceChildren(
+    h(
+      "div",
+      { class: "vane-open-top" },
+      h(
+        "div",
+        { class: "vane-open-id" },
+        h(
+          "span",
+          { class: "vane-open-name" },
+          h("span", { class: "vane-swatch", "aria-hidden": "true" }),
+          laneLabel(state, l),
+        ),
+        h(
+          "span",
+          { class: "vane-sub" },
+          l.target ? `Plays ${targetName(l.target)}` : "Plays nothing yet",
+        ),
+        h("span", { class: "vane-label vane-sub" }, "Plays from"),
+        h(
+          "span",
+          {},
+          `${poolPhrase(l)
+            .replace(/^the /, "")
+            .replace(/^./, (ch) =>
+              ch.toUpperCase(),
+            )} · ${pool.length} note${pool.length === 1 ? "" : "s"}`,
+        ),
+      ),
+      roll,
+      h(
+        "div",
+        { class: "vane-open-words" },
+        h("span", { class: "vane-label vane-sub" }, "What it's doing"),
+        words,
+        now,
+      ),
+    ),
+    pics,
+  );
+  open = { id: l.id, roll, now, words, pics };
+}
+/** A slider moved (or a Mod, Keys): the sentence and pictures follow, the roll keeps drawing. */
+function refreshOpen(): void {
+  if (!open) return;
+  const l = state.lanes.find((x) => x.id === open?.id);
+  if (!l || l.kind !== "arp") return;
+  open.words.replaceChildren(sentenceEl(l));
+  const pics = picturesEl(l);
+  open.pics.replaceWith(pics);
+  open.pics = pics;
+}
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+let openPreview: { key: string; steps: { beat: number; length: number; note: number }[] } = {
+  key: "",
+  steps: [],
+};
+function drawOpen(ts: number): void {
+  if (!open || !open.roll.isConnected) return;
+  const l = state.lanes.find((x) => x.id === open?.id);
+  if (!l) return;
+  if (!colors) readColors();
+  const c = colors!;
+  const cv = open.roll;
+  const w = cv.clientWidth;
+  const hgt = cv.clientHeight;
+  if (!w || !hgt) return;
+  const dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(w * dpr)) cv.width = Math.round(w * dpr);
+  if (cv.height !== Math.round(hgt * dpr)) cv.height = Math.round(hgt * dpr);
+  const g = cv.getContext("2d");
+  if (!g) return;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, hgt);
+  const t = transport();
+  const now = t.running ? t.beatAt(sharedNow()) : driver.sentTo;
+  const bar = (l.barBeats * 4) / l.beatUnit;
+  const span = bar * 2;
+  const from = now - span / 2;
+  // Notes: what it sent, and what it will likely play (driver.preview), from the edge of what's sent.
+  const place = driver.place(l.id);
+  const key = `${driver.sentTo.toFixed(4)}|${place?.steps}|${state.lanes.indexOf(l)}|${JSON.stringify(laneSettings(l))}`;
+  if (key !== openPreview.key) {
+    const ahead = driver.preview(l.id, now + span / 2) ?? [];
+    openPreview = {
+      key,
+      steps: ahead
+        .filter((s) => s.midi !== null)
+        .map((s) => ({ beat: s.beat, length: s.lengthBeats, note: s.midi as number })),
+    };
+  }
+  const sent = driver.sent.filter(
+    (s) => s.lane === l.id && s.beat + s.length > from && s.beat < from + span,
+  );
+  const notes = [
+    ...sent.map((s) => ({ beat: s.beat, length: s.length, note: s.note })),
+    ...openPreview.steps,
+  ];
+  // Rows: every semitone the lane can play (its pool over its octaves), a note of air either side.
+  const pool = poolOf(l);
+  const oct = Math.ceil(1 + l.range * 3 - 1e-9);
+  const spread = new Set<number>();
+  for (let o = 0; o < oct; o++) for (const n of pool) spread.add(n + 12 * o);
+  for (const n of notes) spread.add(n.note);
+  const lo = (spread.size ? Math.min(...spread) : 60) - 1;
+  const hi = (spread.size ? Math.max(...spread) : 72) + 1;
+  const rows = hi - lo + 1;
+  const rowH = hgt / rows;
+  const keyW = 40;
+  const x = (b: number) => keyW + ((b - from) / span) * (w - keyW);
+  const y = (n: number) => hgt - (n - lo + 1) * rowH;
+  const sounding =
+    sent.filter((s) => s.beat <= now && s.beat + s.length > now).at(-1) ??
+    sent.filter((s) => s.beat <= now).at(-1);
+  // key strip and row lines
+  g.font = `10px ${getComputedStyle(app).getPropertyValue("--nc-ui-font-readout") || "monospace"}`;
+  g.textBaseline = "middle";
+  g.textAlign = "right";
+  for (let n = lo; n <= hi; n++) {
+    const inPool = spread.has(n) && pool.some((p) => (((p - n) % 12) + 12) % 12 === 0);
+    const isNow = sounding?.note === n;
+    // the lane's notes: a faint wash across; the note sounding: its key filled
+    if (isNow || inPool) {
+      g.fillStyle = c.wash;
+      g.fillRect(keyW, y(n), w - keyW, rowH);
+      g.fillStyle = isNow ? c.tones[0] : c.wash;
+      g.fillRect(0, y(n), keyW - 2, rowH);
+    }
+    if (rowH >= 8 && (inPool || n % 12 === 0)) {
+      g.fillStyle = isNow ? c.paper : inPool ? c.ink : c.sub;
+      g.fillText(noteName(n), keyW - 6, y(n) + rowH / 2);
+    }
+  }
+  // beats and bars
+  for (let b = Math.ceil(from); b < from + span; b++) {
+    g.fillStyle = Math.abs(b / bar - Math.round(b / bar)) < 1e-6 ? c.sub : c.div;
+    g.fillRect(Math.round(x(b)), 0, 1, hgt);
+  }
+  // the notes: played full, coming faint
+  const tone = c.tones[0];
+  for (const n of notes) {
+    g.globalAlpha = n.beat > now ? 0.3 : 1;
+    g.fillStyle = tone;
+    g.fillRect(
+      x(n.beat),
+      y(n.note) + 1,
+      Math.max(2, (n.length / span) * (w - keyW) - 1),
+      Math.max(2, rowH - 2),
+    );
+  }
+  g.globalAlpha = 1;
+  // now, and the note sounding, its box breathing (still with reduced motion)
+  g.fillStyle = c.ink;
+  g.fillRect(Math.round(x(now)) - 1, 0, 2, hgt);
+  if (sounding && t.running) {
+    g.strokeStyle = tone;
+    g.lineWidth = 2;
+    g.globalAlpha = reducedMotion.matches ? 1 : 0.55 + 0.45 * Math.sin(ts / 160);
+    const s = Math.max(10, rowH + 6);
+    g.strokeRect(x(now) - s / 2, y(sounding.note) + rowH / 2 - s / 2, s, s);
+    g.globalAlpha = 1;
+  }
+  g.textAlign = "left";
+  g.textBaseline = "top";
+  g.fillStyle = c.sub;
+  g.fillText("PLAYED", keyW + 4, 4);
+  g.textAlign = "right";
+  g.fillText("COMING", w - 4, 4);
+  // "Now: E4 · step 6 of 8", when it changes
+  const said = sounding
+    ? (() => {
+        const st = stepInBar(l, sounding.beat);
+        return `Now: ${noteName(sounding.note)} · step ${st.n} of ${st.of}`;
+      })()
+    : t.running
+      ? "Now: a rest"
+      : "Stopped. Play to hear it; the faint notes are what comes next.";
+  if (open.now.textContent !== said) open.now.textContent = said;
+}
+
 function textButton(label: string, id: string, onClick: () => void): HTMLButtonElement {
   const b = h("button", { class: "vane-text-btn", type: "button", "data-vane": id }, label);
   b.addEventListener("click", onClick);
@@ -1643,7 +1964,10 @@ function paintDronePanel(l: LaneState): void {
     l.rate,
     0,
     (v) => rateText(droneInterval(v, lane(id).rateSnap), lane(id).rateSnap),
-    (v) => set({ rate: v }, false),
+    (v) => {
+      set({ rate: v }, false);
+      refreshDelayTime();
+    },
   );
   const note = catchSlider(
     "drone-note",
@@ -1861,9 +2185,95 @@ function paintDronePanel(l: LaneState): void {
       withMod(l, "delay", delay, () => lane(id).delay, sendText),
       withMod(l, "level", level, () => lane(id).level, levelText),
     ),
+    delayTimeRow(lane(id)),
     ...insertsSection(l),
   );
 }
+
+// ---- Delay B's time (Peter, 2026-12-03, mockup "VANE colour, round 3", Delay B, approved): the Mix's shared Delay B,
+// its time named, a choice of four, and where the echoes of one Drone note land against its pulse.
+
+function delayTimeRow(l: LaneState): HTMLElement {
+  const d = host?.mixDelay?.() ?? null;
+  const key = h(
+    "div",
+    { class: "vane-drone-key" },
+    h("span", { class: "vane-label vane-sub" }, "Delay · B time"),
+    h(
+      "p",
+      { class: "vane-note" },
+      d
+        ? "The Mix's Delay B, shared: Time sets it for every instrument that sends to B."
+        : "This Studio can't show Delay B's time yet.",
+    ),
+  );
+  if (!d)
+    return h("div", { class: "vane-drone-grid vane-drone-rule", "data-vane": "delay-time" }, key);
+  const on = delayTimeOf(d.beats);
+  const times = h(
+    "div",
+    { class: "vane-snap" },
+    h("span", { class: "vane-snap-label" }, "Time"),
+    ...DELAY_TIMES.map((t) =>
+      quietToggle(t.label, t === on, `delay-time-${t.label.replace(/[^a-z0-9]+/gi, "-")}`, () => {
+        host?.setMixDelay?.(t.beats);
+        refreshDelayTime();
+      }),
+    ),
+  );
+  const step = droneStepBeats(droneInterval(l.rate, l.rateSnap));
+  const span = Math.max(4 * d.beats + step, 3);
+  const pic = h("div", {
+    class: "vane-echoes",
+    role: "img",
+    "aria-label": "",
+  });
+  for (let b = 0; b <= span + 1e-6; b += step) {
+    const tick = h("span", { class: "vane-echo-note" });
+    tick.style.setProperty("--vane-x", `${((b / span) * 100).toFixed(2)}%`);
+    pic.append(tick);
+  }
+  const echoes = echoesOf(d.beats, step, d.feedback);
+  for (const e of echoes) {
+    const mark = h("span", { class: "vane-echo", "data-on-note": e.onNote ? "true" : undefined });
+    mark.style.setProperty("--vane-x", `${((e.beat / span) * 100).toFixed(2)}%`);
+    mark.style.setProperty("--vane-h", `${Math.max(30, e.level * 100).toFixed(0)}%`);
+    pic.append(mark);
+  }
+  const hidden = echoes.findIndex((e) => e.onNote);
+  const ord = ["1st", "2nd", "3rd", "4th"];
+  const said =
+    hidden < 0
+      ? `At ${delayTimeText(d.beats)} every echo falls between the Drone's notes.`
+      : hidden === 0
+        ? `At ${delayTimeText(d.beats)} the echoes land on the Drone's own notes: they're hidden.`
+        : `At ${delayTimeText(d.beats)} the first ${hidden === 1 ? "echo falls" : `${hidden} echoes fall`} between the Drone's notes; the ${ord[hidden]} lands on one and is hidden.`;
+  pic.setAttribute("aria-label", said);
+  return h(
+    "div",
+    { class: "vane-drone-grid vane-drone-rule", "data-vane": "delay-time" },
+    key,
+    h(
+      "div",
+      { class: "vane-drone-col vane-echo-cell" },
+      times,
+      pic,
+      h("p", { class: "vane-note", "data-vane": "delay-said" }, said),
+    ),
+  );
+}
+/** Redraw Delay B's row in place (the Mix moved it, a Time was picked, or the Drone's Rate changed). */
+function refreshDelayTime(): void {
+  const el = document.querySelector<HTMLElement>('[data-vane="delay-time"]');
+  const l = state.lanes.find((x) => x.id === state.selected);
+  if (!el || !l || l.kind !== "drone") return;
+  const focused = (document.activeElement as HTMLElement | null)?.dataset.vane;
+  const next = delayTimeRow(l);
+  el.replaceWith(next);
+  if (focused?.startsWith("delay-time-"))
+    next.querySelector<HTMLElement>(`[data-vane="${focused}"]`)?.focus();
+}
+host?.onMixDelay?.(() => refreshDelayTime());
 
 // ---- the Drone's Inserts (Peter, 2026-12-02: "make all the Hack params available in the Drone control portal")
 
@@ -2079,22 +2489,54 @@ function paintWeave(): void {
   });
   weave.replaceChildren(...rows);
 }
-let colors: { vane: string; ink: string; sub: string; div: string } | null = null;
+let colors: {
+  vane: string;
+  ink: string;
+  sub: string;
+  div: string;
+  /** Colour A: the four lane tones and Brass, resolved (they are color-mix()es, which a canvas can't read). */
+  tones: string[];
+  brass: string;
+  /** The open lane's roll: its pool rows' wash, and the label colour on a filled row. */
+  wash: string;
+  paper: string;
+} | null = null;
 function readColors() {
   const cs = getComputedStyle(app);
+  const probe = h("span", { hidden: "" });
+  app.append(probe);
+  const resolve = (v: string) => {
+    probe.style.color = `var(${v})`;
+    return getComputedStyle(probe).color;
+  };
   colors = {
     vane: cs.getPropertyValue("--nc-ui-instrument-vane").trim(),
     ink: cs.getPropertyValue("--nc-ui-text").trim(),
     sub: cs.getPropertyValue("--nc-ui-text-sub").trim(),
     div: cs.getPropertyValue("--nc-ui-divider").trim(),
+    tones: [1, 2, 3, 4].map((i) => resolve(`--vane-tone-${i}`)),
+    brass: resolve("--vane-brass"),
+    wash: resolve("--vane-wash"),
+    paper: resolve("--nc-ui-module-bg-stack-1"),
   };
+  probe.remove();
 }
+/** Each lane's coming notes for the weave (driver.preview), kept until what it has sent or its settings change. */
+const weaveAhead = new Map<
+  number,
+  { key: string; notes: { beat: number; length: number; note: number }[] }
+>();
 function drawWeave(): void {
   if (!colors) readColors();
   const c = colors!;
   const t = transport();
   const now = t.running ? t.beatAt(sharedNow()) : driver.sentTo;
-  const from = now - WINDOW_BEATS * 0.75;
+  // Living lanes (Peter, 2026-12-03, approved): now in the middle, two bars either side; left played, right what each
+  // lane will play next, faint; a note in a catch ringed in Brass; a lane's swatch lit while it sounds.
+  const from = now - WINDOW_BEATS / 2;
+  const caught = catcher.catches.filter(
+    (k) => k.beat >= from - 0.5 && k.beat <= from + WINDOW_BEATS,
+  );
   for (const l of state.lanes) {
     const cv = strips.get(l.id);
     if (!cv) continue;
@@ -2112,29 +2554,64 @@ function drawWeave(): void {
     g.fillStyle = c.div;
     for (let b = Math.ceil(from / 4) * 4; b < from + WINDOW_BEATS; b += 4)
       g.fillRect(Math.round(x(b)), 0, 1, hgt);
-    // the lane's own bars, indigo
+    // the lane's own bars, in its tone (Colour A)
+    const tone = c.tones[laneTone(l) - 1] ?? c.vane;
     const bar = (l.barBeats * 4) / l.beatUnit;
-    g.fillStyle = c.vane;
+    g.fillStyle = tone;
     for (let b = Math.ceil(from / bar) * bar; b < from + WINDOW_BEATS; b += bar)
       g.fillRect(Math.round(x(b)), 0, 1, hgt);
-    // its notes: pitch as height, the downbeat a shade darker
+    // what it will play next, from the edge of what it has sent
+    const place = driver.place(l.id);
+    const key = `${driver.sentTo.toFixed(4)}|${place?.steps}|${JSON.stringify(laneSettings(l))}`;
+    let ahead = weaveAhead.get(l.id);
+    if (!ahead || ahead.key !== key) {
+      ahead = {
+        key,
+        notes: (driver.preview(l.id, from + WINDOW_BEATS) ?? [])
+          .filter((s) => s.midi !== null)
+          .map((s) => ({ beat: s.beat, length: s.lengthBeats, note: s.midi as number })),
+      };
+      weaveAhead.set(l.id, ahead);
+    }
+    // its notes: pitch as height, in its tone; the downbeat in ink
     const notes = driver.sent.filter((s) => s.lane === l.id && s.beat + s.length > from);
-    if (notes.length) {
-      const lo = Math.min(...notes.map((s) => s.note));
-      const hi = Math.max(...notes.map((s) => s.note));
+    const all = [...notes.map((s) => s.note), ...ahead.notes.map((s) => s.note)];
+    if (all.length) {
+      const lo = Math.min(...all);
+      const hi = Math.max(...all);
+      const y = (n: number) => (hi === lo ? hgt / 2 : (hgt - 6) * (1 - (n - lo) / (hi - lo)) + 2);
+      const width = (len: number) => Math.max(1.5, (len / WINDOW_BEATS) * w - 1);
+      g.fillStyle = tone;
+      g.globalAlpha = l.mute ? 0.15 : 0.3;
+      for (const s of ahead.notes) g.fillRect(x(s.beat), y(s.note), width(s.length), 2);
       for (const s of notes) {
-        const y = hi === lo ? hgt / 2 : (hgt - 6) * (1 - (s.note - lo) / (hi - lo)) + 2;
-        g.fillStyle = s.downbeat ? c.ink : c.sub;
-        g.globalAlpha = s.beat > now ? 0.35 : l.mute ? 0.3 : 1;
-        g.fillRect(x(s.beat), y, Math.max(1.5, (s.length / WINDOW_BEATS) * w - 1), 2);
+        g.fillStyle = s.downbeat ? c.ink : tone;
+        g.globalAlpha = s.beat > now ? 0.3 : l.mute ? 0.3 : 1;
+        g.fillRect(x(s.beat), y(s.note), width(s.length), 2);
+        if (
+          caught.some(
+            (k) =>
+              k.lanes.includes(l.id) &&
+              k.notes.includes(s.note) &&
+              s.beat <= k.beat + 0.5 &&
+              s.beat + s.length > k.beat,
+          )
+        ) {
+          g.globalAlpha = 1;
+          g.strokeStyle = c.brass;
+          g.lineWidth = 1.5;
+          g.strokeRect(x(s.beat) - 1.5, y(s.note) - 2.5, width(s.length) + 3, 7);
+        }
       }
       g.globalAlpha = 1;
     }
     // now
-    if (t.running) {
-      g.fillStyle = c.ink;
-      g.fillRect(Math.round(x(now)), 0, 1, hgt);
-    }
+    g.fillStyle = c.ink;
+    g.fillRect(Math.round(x(now)), 0, t.running ? 2 : 1, hgt);
+    // the lane's swatch in its row: lit while one of its notes sounds
+    const sounding = t.running && notes.some((s) => s.beat <= now && s.beat + s.length > now);
+    const sw = table.querySelector<HTMLElement>(`.vane-row[data-lane="${l.id}"] .vane-swatch`);
+    if (sw && sw.hasAttribute("data-on") !== sounding) sw.toggleAttribute("data-on", sounding);
   }
 }
 
@@ -2461,7 +2938,7 @@ function drawCatch(): void {
           s.beat + s.length > k.beat,
       );
       if (caught) {
-        g.strokeStyle = c.vane;
+        g.strokeStyle = c.brass;
         g.lineWidth = 1.5;
         g.strokeRect(
           x(s.beat) - 1.5,
@@ -2475,7 +2952,7 @@ function drawCatch(): void {
   g.font = `500 11px ${getComputedStyle(app).getPropertyValue("--nc-ui-font-ui") || "sans-serif"}`;
   g.textBaseline = "top";
   for (const k of catches) {
-    g.fillStyle = c.vane;
+    g.fillStyle = c.brass;
     g.fillRect(Math.round(x(k.beat)), top - 4, 1, hgt - top + 4);
     g.fillText(k.name, x(k.beat) + 4, 0);
   }
@@ -3326,6 +3803,7 @@ function paint(): void {
   if (view === "lanes") {
     paintWeave();
     paintTable();
+    paintOpen();
     paintDetail();
   } else if (view === "catch") paintCatch();
   else paintMod();
@@ -3393,6 +3871,7 @@ let lastStatus = 0;
 const frame = (ts: number) => {
   if (view === "lanes") {
     drawWeave();
+    drawOpen(ts);
     paintModBands(true);
   } else if (view === "catch") drawCatch();
   else if (view === "mod") paintDrums();

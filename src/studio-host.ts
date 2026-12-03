@@ -92,6 +92,10 @@ export interface StudioHost {
   /** An instrument's Mix sends (A · Reverb, B · Delay), 0–1 from off to 0 dB; null: no strip. */
   mixSends?(instance: string): { a: number; b: number } | null;
   setMixSends?(instance: string, sends: { a?: number; b?: number }): void;
+  /** The Mix's Delay B (shared): the time it plays in beats and its Feedback (0–90); set its time; hear changes. */
+  mixDelay?(): { beats: number; feedback: number } | null;
+  setMixDelay?(beats: number): { beats: number; feedback: number } | null;
+  onMixDelay?(listener: (delay: { beats: number; feedback: number } | null) => void): () => void;
   /** An instrument's Inserts in the Mix (its channel's Hacks): every effect, every dial (nc-studio ModuleInsert). */
   mixInserts?(instance: string): StudioInsert[] | null;
   setMixInsert?(

@@ -192,3 +192,31 @@ describe("PETRA's drums move a lane at each note's beat (Peter, 2026-12-03, appr
     expect(Math.min(...on)).toBeGreaterThan(1.8 * Math.max(...off));
   });
 });
+
+describe("Living lanes: what a lane will play next (Peter, 2026-12-03, approved)", () => {
+  it("the preview is what the lane then plays, for an order without chance", () => {
+    const r = rig([spec(1, "astrid-synth#1", { shape: 0, shapes: ["up", "down"] })]);
+    r.d.start(0, false);
+    for (let t = 0; t <= 1; t += 0.02) r.at(t);
+    const from = r.d.sentTo;
+    const ahead = r.d.preview(1, from + 4) ?? [];
+    expect(ahead.length).toBeGreaterThan(4);
+    expect(ahead[0].beat).toBeGreaterThanOrEqual(from - 1e-9);
+    for (let t = 1; t <= 4; t += 0.02) r.at(t);
+    const played = r
+      .notes("astrid-synth#1")
+      .filter((e) => e.startBeat >= from - 1e-9 && e.startBeat < from + 4);
+    const guessed = ahead.filter((s) => s.midi !== null && s.beat < r.d.sentTo);
+    expect(guessed.map((s) => [s.beat, s.midi])).toEqual(
+      played.filter((e) => e.startBeat < r.d.sentTo).map((e) => [e.startBeat, e.note]),
+    );
+  });
+  it("leaves the lane where it was", () => {
+    const r = rig([spec(1, "astrid-synth#1")]);
+    r.d.start(0, false);
+    r.at(0.5);
+    const before = r.d.place(1);
+    r.d.preview(1, r.d.sentTo + 8);
+    expect(r.d.place(1)).toEqual(before);
+  });
+});
