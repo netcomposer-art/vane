@@ -83,6 +83,8 @@ export interface StudioHost {
   /** The situation sources now ("ARIA 1"). */
   situationSources?(): { id: string; name: string }[];
   onSituationSources?(listener: () => void): () => void;
+  /** The hits bus (PETRA as a modulation source): every drum hit about to play, with its beat (nc-notes `hits`). */
+  onHits?(listener: (message: unknown) => void): () => void;
   /** Hear what is played by hand on every instance (nc-notes `played`): the source instance and its events. */
   onPlayed?(listener: (source: string, events: unknown[]) => void): () => void;
   /** Add an instrument (its tab not shown): `{ v: 1, type: "astrid-synth" }`; the new instance id, or null. */

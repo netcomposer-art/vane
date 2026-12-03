@@ -11,6 +11,7 @@
 import {
   ArpLane,
   type ArpLaneSettings,
+  type HitVoice,
   type LaneStep,
   type NoteEvent,
   type NotesOffReason,
@@ -59,6 +60,19 @@ export interface LaneSpec {
    * MOD_SLICE beats, so a modulated Rate, Note, Gate or Level lands on the next note, never mid-note.
    */
   modulate?: (beat: number) => { settings: Partial<ArpLaneSettings>; level: number };
+  /**
+   * Rate "on each PETRA hit" (Peter, 2026-12-03: "a note change to the hi hat"): the lane steps on each hit of this
+   * drum instead of its rate grid (nc-notes ArpLane.stepAt), keeping its place. Null or absent: its rate.
+   */
+  clock?: HitVoice | null;
+}
+
+/** The hits a clocked lane steps on (the Studio's hits bus, nc-notes HitTrack). */
+export interface HitsSource {
+  /** Every hit of `voice` in [from, to). */
+  between(voice: HitVoice, from: number, to: number): readonly { beat: number }[];
+  /** The drum has told every hit before this beat (−Infinity: nothing yet). */
+  knownTo(): number;
 }
 
 /** A modulated lane is read at least this often (beats). */
@@ -74,12 +88,21 @@ export interface DriverOptions {
   seed?: (id: number) => number;
   /** After each pump: what every lane in the weave played in it (sent or quiet), and the beat it reached. */
   onSteps?: (played: readonly Sent[], until: number) => void;
+  /** PETRA's hits, for lanes clocked by a drum. */
+  hits?: HitsSource;
 }
 
 interface Live {
   lane: ArpLane;
   spec: LaneSpec;
+  /** A drum-clocked lane: hits before this beat are stepped. */
+  hitTo: number;
+  /** Its last gap between hits (beats), for Gate when the next hit isn't told yet. */
+  gap: number;
 }
+
+/** A clocked lane's first gap guess (a 1/8). */
+const FIRST_GAP = 0.5;
 
 /** A sent note, for the page's lane views (what sounds when). */
 export interface Sent {
@@ -134,15 +157,22 @@ export class Driver {
     for (const spec of specs) {
       const live = this.lanes.get(spec.id);
       if (live) {
+        const was = live.spec.clock ?? null;
         live.lane.set(spec.settings);
         live.spec = spec;
+        const now = spec.clock ?? null;
+        // Clocked from here on, or back on the rate grid from here: the lane keeps its place either way.
+        if (now !== was) {
+          if (now) live.hitTo = this.to;
+          else if (this.playingNow) live.lane.seek(this.to);
+        }
       } else {
         const lane = new ArpLane({
           random: seededRandom(this.o.seed?.(spec.id) ?? spec.id * 7919),
           settings: spec.settings,
         });
         if (this.playingNow) lane.seek(this.to);
-        this.lanes.set(spec.id, { lane, spec });
+        this.lanes.set(spec.id, { lane, spec, hitTo: this.to, gap: FIRST_GAP });
       }
     }
   }
@@ -153,7 +183,10 @@ export class Driver {
     this.to = beat;
     this.stats.runs++;
     if (!join) this.o.sink.restart();
-    for (const { lane } of this.lanes.values()) lane.seek(beat);
+    for (const live of this.lanes.values()) {
+      live.lane.seek(beat);
+      live.hitTo = beat;
+    }
     this.pump();
   }
 
@@ -178,9 +211,24 @@ export class Driver {
     const until = t.beatAt(now + this.ahead);
     if (!(until > this.to)) return;
     const played: Sent[] = [];
-    for (const { lane, spec } of this.lanes.values()) {
+    for (const live of this.lanes.values()) {
+      const { lane, spec } = live;
       const steps: (LaneStep & { level: number })[] = [];
-      if (spec.modulate) {
+      const clock = spec.clock ?? null;
+      if (clock) {
+        // On each hit of the drum, as far as the drum has told (a hit told late, after its window went, is lost).
+        const hits = this.o.hits;
+        const end = hits ? Math.min(until, hits.knownTo()) : live.hitTo;
+        if (hits && end > live.hitTo) {
+          const list = hits.between(clock, live.hitTo, end);
+          for (const h of list) {
+            const next = hits.between(clock, h.beat + 1e-3, h.beat + 4)[0];
+            if (next) live.gap = Math.max(1 / 64, next.beat - h.beat);
+            steps.push({ ...lane.stepAt(h.beat, live.gap), level: spec.level });
+          }
+          live.hitTo = end;
+        }
+      } else if (spec.modulate) {
         for (let b = this.to, guard = 0; b < until - 1e-9 && guard < 4096; guard++) {
           const m = spec.modulate(b);
           lane.set(m.settings);
@@ -205,7 +253,7 @@ export class Driver {
         this.sent.push(one);
         played.push(one);
         if (!send) continue;
-        const span = lane.stepBeats;
+        const span = clock ? live.gap : lane.stepBeats;
         const gate = Math.max(0.1, Math.min(1, s.lengthBeats / span));
         events.push({
           note: s.midi,

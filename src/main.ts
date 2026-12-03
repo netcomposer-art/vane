@@ -20,12 +20,18 @@ import {
   CHORD_CATEGORIES,
   CHORD_LIBRARY,
   type ControlEvent,
+  DRUM_VOICES,
   type GlobalLfos,
+  HitTrack,
+  type HitVoice,
   LANE_SHAPES,
   LANE_SHAPE_ORDERS,
+  hitSourceVoice,
+  hitVoiceLabel,
   lfoRange,
   lfoSummary,
   lfoValue,
+  sanitizeHitsMessage,
 } from "@netcomposer/nc-notes";
 import { parseSituationMessage } from "@netcomposer/nc-situation";
 import { createSlider } from "@netcomposer/nc-ui";
@@ -225,9 +231,41 @@ const STOPPED: TransportLike = {
   timeAt: () => 0,
 };
 const transport = (): TransportLike => clock?.transport ?? STOPPED;
+/**
+ * PETRA's hits (the Studio's hits bus; Peter, 2026-12-03): a lane whose Rate is "on each PETRA hit" steps on them.
+ * `hitsKnownTo`: the drum has told every hit before this beat (its `to`), so a lane never steps past what is known.
+ */
+const hits = new HitTrack();
+let hitsKnownTo = Number.NEGATIVE_INFINITY;
+let hitsHeard = "";
+host?.onHits?.((raw) => {
+  const m = sanitizeHitsMessage(raw);
+  if (!m) return;
+  hits.take(m);
+  if (m.kind === "hits-off") hitsKnownTo = m.atBeat ?? Number.NEGATIVE_INFINITY;
+  else if (m.to !== undefined) hitsKnownTo = m.to;
+  // The drums heard changed: the Rate lists show it.
+  const heard = hits
+    .heard(transport().running ? transport().beatAt(sharedNow()) : hitsKnownTo)
+    .join();
+  if (heard !== hitsHeard) {
+    hitsHeard = heard;
+    for (const o of document.querySelectorAll<HTMLOptionElement>("option[data-hits]"))
+      o.textContent = hitRateLabel(o.dataset.hits as HitVoice);
+  }
+});
+/** "Hat closed · 8 / bar" (or "· silent"), for the Rate list. */
+function hitRateLabel(voice: HitVoice): string {
+  const t = transport();
+  const beat = t.running ? t.beatAt(sharedNow()) : hitsKnownTo;
+  const n = Number.isFinite(beat) ? hits.perBar(voice, beat) : 0;
+  return `${hitVoiceLabel(voice)} · ${n ? `${n} / bar` : "silent"}`;
+}
+
 const driver = new Driver({
   transport,
   now: sharedNow,
+  hits: { between: (v, from, to) => hits.between(v, from, to), knownTo: () => hitsKnownTo },
   sink: {
     send: (events, target) => source?.send(events, target),
     off: (reason, atBeat) => source?.off(reason, atBeat),
@@ -459,6 +497,7 @@ function syncDriver(): void {
       level: gainFromFader(l.level),
       quiet: state.catcher.silent,
       settings: laneSettings(playing, keys.notes(l.keysFrom, l.hold)),
+      clock: l.kind === "arp" ? l.clock : null,
       ...(l.kind === "drone" && perNote(l)
         ? {
             modulate: (beat: number) => {
@@ -865,13 +904,30 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
     String(l.octave),
     (v) => setLane(l.id, { octave: Number(v) }),
   );
+  // Rate: the grid, or "on each PETRA hit" (Peter, 2026-12-03) when the Studio has a hits bus.
   const rate = select(
     "vane-rate",
     "Rate",
-    LANE_RATES.map((r) => ({ value: String(r.value), label: r.short })),
-    String(l.interval),
-    (v) => setLane(l.id, { interval: Number(v) }),
+    [
+      ...LANE_RATES.map((r) => ({ value: String(r.value), label: r.short })),
+      ...(host?.onHits || l.clock
+        ? [...DRUM_VOICES.map((d) => d.id as HitVoice), "any" as HitVoice].map((v) => ({
+            value: `hits:${v}`,
+            label: hitRateLabel(v),
+            group: "On each PETRA hit",
+          }))
+        : []),
+    ],
+    l.clock ? `hits:${l.clock}` : String(l.interval),
+    (v) => {
+      const drum = hitSourceVoice(v);
+      setLane(l.id, drum ? { clock: drum } : { clock: null, interval: Number(v) });
+    },
   );
+  for (const o of rate.querySelectorAll<HTMLOptionElement>("option")) {
+    const drum = hitSourceVoice(o.value);
+    if (drum) o.dataset.hits = drum;
+  }
   const time = select(
     "vane-time",
     "Time",
@@ -3046,6 +3102,9 @@ new MutationObserver(() => {
 // Tests and the console: the Drone's Mod as it runs.
 (window as Window & { __vane?: unknown }).__vane = {
   state: () => state,
+  /** What each lane sent lately (beats, notes), and PETRA's hits as heard (tests). */
+  sent: () => driver.sent.slice(),
+  hits: () => ({ knownTo: hitsKnownTo, hat: hits.between("hat", -1e9, 1e9).map((h) => h.beat) }),
   lfos: () => globalLfos,
   modsLive: () => [...modsLive.keys()],
   live: () => Object.fromEntries(live),

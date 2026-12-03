@@ -2,12 +2,14 @@ import {
   type ArpLaneSettings,
   type ArpOrder,
   CHORD_LIBRARY,
+  type HitVoice,
   LANE_BEAT_UNITS,
   LANE_MAX_BAR_BEATS,
   LANE_SHAPES,
   LANE_SHAPE_ORDERS,
   RATES,
   getChord,
+  isHitVoice,
 } from "@netcomposer/nc-notes";
 /**
  * VANE's state: up to four lanes, each an nc-notes ArpLane plus where its notes come from and which instrument plays
@@ -95,6 +97,11 @@ export interface LaneState {
   /** Keys: Hold keeps the last keys played after they are let go, until new ones are pressed. */
   hold: boolean;
   interval: number;
+  /**
+   * Rate "on each PETRA hit" (Peter, 2026-12-03): the lane steps on each hit of this drum instead of `interval`
+   * (driver.ts). Null: its rate. Arp lanes only.
+   */
+  clock: HitVoice | null;
   barBeats: number;
   beatUnit: number;
   /** All 0–1 (Gate maps to 10–100 %). */
@@ -245,6 +252,7 @@ export function defaultLane(id: number, target: string | null = null): LaneState
     keysFrom: null,
     hold: true,
     interval: 8,
+    clock: null,
     barBeats: 4,
     beatUnit: 4,
     shape: 0,
@@ -317,6 +325,7 @@ function sanitizeLane(raw: unknown, fallbackId: number): LaneState {
     keysFrom: typeof r.keysFrom === "string" && r.keysFrom ? r.keysFrom.slice(0, 64) : null,
     hold: r.hold !== false,
     interval,
+    clock: r.kind !== "drone" && isHitVoice(r.clock) ? r.clock : null,
     barBeats: int(r.barBeats, 1, LANE_MAX_BAR_BEATS, d.barBeats),
     beatUnit: LANE_BEAT_UNITS.includes(r.beatUnit as number) ? (r.beatUnit as number) : d.beatUnit,
     shape: num(r.shape, 0, 1, d.shape),

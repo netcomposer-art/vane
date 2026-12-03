@@ -1,4 +1,4 @@
-import type { NoteEvent } from "@netcomposer/nc-notes";
+import { HitTrack, type NoteEvent } from "@netcomposer/nc-notes";
 import { describe, expect, it } from "vitest";
 import { Driver, type LaneSpec } from "../src/driver";
 import { defaultLane, laneSettings } from "../src/state";
@@ -116,5 +116,48 @@ describe("VANE driver: the Catcher's feed (Peter, 2026-12-01)", () => {
     expect(heard).toContain(1);
     expect(heard).toContain(2);
     expect(r.d.sent.some((s) => s.lane === 2 && s.quiet)).toBe(true);
+  });
+
+  it("a lane clocked by the hi-hat steps on each hat, keeps its place, and only as far as the drum has told", () => {
+    let now = 0;
+    const sent: NoteEvent[] = [];
+    const transport = {
+      running: true,
+      startTime: 0,
+      beatAt: (t: number) => t * 2,
+      timeAt: (b: number) => b / 2,
+    };
+    const hits = new HitTrack();
+    let knownTo = Number.NEGATIVE_INFINITY;
+    const d = new Driver({
+      transport: () => transport,
+      now: () => now,
+      sink: { send: (events) => sent.push(...events), off: () => {}, restart: () => {} },
+      hits: { between: (v, a, b) => hits.between(v, a, b), knownTo: () => knownTo },
+    });
+    const lane = { ...spec(1, "astrid-synth#1"), clock: "hat" as const };
+    d.setLanes([lane]);
+    d.start(0, false);
+    // Hats on 0, 0.75, 1, 1.5 (a swung, uneven line), told up to beat 1.2 so far.
+    hits.add([0, 0.75, 1, 1.5].map((beat) => ({ beat, voice: "hat" as const, velocity: 1 })));
+    knownTo = 1.2;
+    for (let t = 0; t <= 2; t += 0.02) {
+      now = t;
+      d.pump();
+    }
+    expect(sent.map((e) => e.startBeat)).toEqual([0, 0.75, 1]);
+    expect(sent.map((e) => e.note)).toEqual([60, 64, 67]);
+    // Gate: a share of the gap to the next hat (0.75 → 1: a quarter beat).
+    expect(sent[1].lengthBeats).toBeCloseTo(0.25 * 0.685, 3);
+    knownTo = 4;
+    now += 0.02;
+    d.pump();
+    expect(sent.map((e) => e.startBeat)).toEqual([0, 0.75, 1, 1.5]);
+    // Back on its rate: the grid from where the driver is, the melody where it was.
+    d.setLanes([{ ...lane, clock: null }]);
+    now = 3;
+    d.pump();
+    const after = sent.slice(4);
+    expect(after[0].note).toBe(64);
   });
 });
