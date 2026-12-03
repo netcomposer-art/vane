@@ -175,9 +175,9 @@ export const SEND_FLOOR_DB = -54;
  * an audio taper, so the middle of the slider is clearly heard. 50% = −10 dB, 25% = −20 dB, 100% = 0 dB; below
  * −54 dB it is off. The Mix's own knobs keep their law; VANE turns its slider into the Mix's place (sendPlace).
  */
-export const SEND_TAPER = Math.log10(Math.pow(10, -10 / 20)) / Math.log10(0.5);
+export const SEND_TAPER = Math.log10(10 ** (-10 / 20)) / Math.log10(0.5);
 export function sendDb(v: number): number {
-  if (!(v > 0)) return -Infinity;
+  if (!(v > 0)) return Number.NEGATIVE_INFINITY;
   return 20 * SEND_TAPER * Math.log10(Math.min(1, v));
 }
 /** The Mix's place (0–1) for a Drone send slider (0–1). */
