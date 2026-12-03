@@ -1389,7 +1389,7 @@ function paintModBands(withText: boolean): void {
     r.band.hidden = false;
     r.band.style.left = `${x0 + lo * w}px`;
     r.band.style.width = `${Math.max(2, (hi - lo) * w)}px`;
-    r.band.style.top = `${mid - 3}px`;
+    r.band.style.top = `${mid - 4}px`;
     if (!now) {
       r.tick.hidden = true;
       if (withText) {

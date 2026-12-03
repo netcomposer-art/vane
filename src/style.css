@@ -875,10 +875,14 @@
 .vane-mod-host {
   position: relative;
 }
+/* The swing (Peter, 2026-12-02: "need to be more pronounced"): ink at a third, both ends marked, readable in dark. */
 .vane-mod-band {
   position: absolute;
-  height: var(--nc-ui-space-6);
-  background: var(--nc-ui-color-div-2);
+  box-sizing: border-box;
+  height: var(--nc-ui-space-8);
+  background: color-mix(in srgb, var(--nc-ui-color-ink) 32%, transparent);
+  border-inline: var(--nc-ui-space-2) solid
+    color-mix(in srgb, var(--nc-ui-color-ink) 70%, transparent);
   pointer-events: none;
   z-index: 0;
 }
