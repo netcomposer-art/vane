@@ -3017,18 +3017,24 @@ function insertsSection(l: LaneState): HTMLElement[] {
     h("span", { class: "vane-ins-arrow", "aria-hidden": "true" }, "→"),
     h("span", { class: "vane-ins-node" }, "Mix · sends A, B"),
   );
-  const cards = h(
+  // One row per Insert (Peter, 2026-12-03, his mock: "Arrange the hacks for a Lane like this"): its card on the left,
+  // its dials beside it when open.
+  const rows = h(
     "div",
-    { class: "vane-ins-cards" },
-    ...list.map((ins, n) => insertCard(l, ins, n)),
+    { class: "vane-ins-rows" },
+    ...list.map((ins, n) =>
+      h(
+        "div",
+        { class: "vane-ins-row" },
+        insertCard(l, ins, n),
+        ...(insertsDials.has(`${l.id}|${ins.ref}`) ? [insertBlock(l, ins, n)] : []),
+      ),
+    ),
   );
   return [
     h("div", { class: "vane-drone-grid vane-drone-rule vane-inserts-head" }, head),
     chain,
-    cards,
-    ...list
-      .filter((ins) => insertsDials.has(`${l.id}|${ins.ref}`))
-      .map((ins) => insertBlock(l, ins, list.indexOf(ins))),
+    rows,
   ];
 }
 /** Which Inserts show their dials (by lane and Insert): closed by default. */
@@ -3095,23 +3101,12 @@ function insertBlock(l: LaneState, ins: StudioInsert, n: number): HTMLElement {
         paintDetail();
       })
     : null;
+  // Beside its card (which names it): the dials, then More / Less.
   return h(
     "div",
-    { class: "vane-drone-grid vane-insert", "data-insert": ins.type },
-    h(
-      "div",
-      { class: "vane-drone-key" },
-      h(
-        "span",
-        { class: "vane-insert-name" },
-        h("span", { class: "vane-mono vane-sub" }, String(n + 1).padStart(2, "0")),
-        " ",
-        ins.label,
-      ),
-      ...(ins.bypass ? [h("span", { class: "vane-sub" }, "Bypassed on its strip")] : []),
-      ...(toggle ? [toggle] : []),
-    ),
+    { class: "vane-insert", "data-insert": ins.type },
     h("div", { class: "vane-insert-dials" }, ...shown.map((d, i) => insertDial(l, ins, d, i))),
+    ...(toggle ? [h("div", { class: "vane-insert-more" }, toggle)] : []),
   );
 }
 
