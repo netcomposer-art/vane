@@ -92,6 +92,13 @@ export interface StudioHost {
   /** An instrument's Mix sends (A · Reverb, B · Delay), 0–1 from off to 0 dB; null: no strip. */
   mixSends?(instance: string): { a: number; b: number } | null;
   setMixSends?(instance: string, sends: { a?: number; b?: number }): void;
+  /** While VANE's tab shows, the Studio hands its play keys and MIDI keys to `target` (null: VANE's own). */
+  playKeysOn?(target: string | null): void;
+  /** A key pressed inside VANE's frame, handed on to where its keys go; true when taken. */
+  forwardKey?(
+    type: "keydown" | "keyup",
+    event: { code: string; key?: string; shiftKey?: boolean; altKey?: boolean; repeat?: boolean },
+  ): boolean;
   /** The Mix's Delay B (shared): the time it plays in beats and its Feedback (0–90); set its time; hear changes. */
   mixDelay?(): { beats: number; feedback: number } | null;
   setMixDelay?(beats: number): { beats: number; feedback: number } | null;

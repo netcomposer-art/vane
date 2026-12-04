@@ -61,6 +61,7 @@ import {
   hzText,
   noteMoveText,
   rateText,
+  sendDb,
   sendPlace,
   sendText,
 } from "./drone";
@@ -82,6 +83,21 @@ import {
   modOffset,
   setDroneMod,
 } from "./drone-mod";
+import {
+  type DialValues,
+  type SeeColors,
+  delayWords,
+  drawEchoes,
+  drawFilter,
+  drawInsert,
+  drawModSource,
+  drawPitch,
+  drawRoom,
+  filterSentence,
+  insertWords,
+  pitchSentence,
+  sendsSentence,
+} from "./drone-see";
 import { chainShape, dialToSlider, sliderToDial } from "./inserts";
 import { Keys, type PlayedLike } from "./keys";
 import {
@@ -698,6 +714,7 @@ function apply(next: VaneState, rebuild = true): void {
   save();
   sync();
   reportUses();
+  syncKeysRoute();
   if (rebuild) paint();
   else if (view === "lanes") {
     refreshOpen();
@@ -709,6 +726,7 @@ function refreshDroneLines(): void {
   const l = state.lanes.find((x) => x.id === state.selected);
   if (!l || l.kind !== "drone" || detail.hidden) return;
   for (const spec of droneSpecs(l)) updateSection(detail, spec);
+  refreshSeeWords(l);
   const sub = detail.querySelector(".vane-lane-head-sub");
   const text = droneHeadSub(l);
   if (sub && sub.textContent !== text) sub.textContent = text;
@@ -1218,6 +1236,7 @@ function selectLane(id: number): void {
   paintOpen();
   paintDetail();
   placeOpen();
+  syncKeysRoute();
   if (row && before !== undefined) {
     const settle = () => {
       const dy = screenTop(row) - before;
@@ -1496,6 +1515,8 @@ interface SectionSpec {
   summary: string;
   /** What a Mod line is moving here ("Cutoff moving (LFO 1)"). */
   moving?: string;
+  /** A thumbnail of the section's picture on its closed line (A Drone you can see). */
+  thumb?: HTMLCanvasElement;
   body: (HTMLElement | null)[];
 }
 function setSectionOpen(sec: HTMLElement, open: boolean): void {
@@ -1527,9 +1548,11 @@ function laneSection(spec: SectionSpec): HTMLElement {
       "data-on": spec.use ? "true" : undefined,
       "data-moving": spec.moving ? "true" : undefined,
     }),
+    ...(spec.thumb ? [spec.thumb] : []),
     h("span", { class: "vane-sec-sum" }, spec.summary),
     h("span", { class: "vane-sec-moving" }, spec.moving ?? ""),
   );
+  if (spec.thumb) line.dataset.thumb = "";
   line.setAttribute(
     "aria-label",
     `${spec.label}: ${spec.use ? "in use" : "not in use"}. ${spec.summary}${spec.moving ? `. ${spec.moving}` : ""}`,
@@ -1669,7 +1692,13 @@ function arpHeadSub(l: LaneState): string {
   const from = poolPhrase(l)
     .replace(/^the /, "")
     .replace(/^./, (ch) => ch.toUpperCase());
-  return `${l.target ? `Plays ${targetName(l.target)}` : "Plays nothing yet"} · ${from} · ${pool.length} note${pool.length === 1 ? "" : "s"} · ${LANE_RATES.find((r) => r.value === l.interval)?.short ?? ""} · ${l.barBeats}/${l.beatUnit}`;
+  return `${l.target ? `Plays ${targetName(l.target)}` : "Plays nothing yet"} · ${from} · ${pool.length} note${pool.length === 1 ? "" : "s"} · ${LANE_RATES.find((r) => r.value === l.interval)?.short ?? ""} · ${l.barBeats}/${l.beatUnit}${keysHint(l)}`;
+}
+/** A Keys lane: where your keys go ("your keys and MIDI play Synth"). */
+function keysHint(l: LaneState): string {
+  if (l.source !== "keys" || !host?.playKeysOn) return "";
+  const to = l.keysFrom ?? l.target;
+  return to ? ` · your keys and MIDI play ${targetName(to)}` : " · choose an instrument to play it";
 }
 function paintOpen(): void {
   const l = lane(state.selected);
@@ -1957,6 +1986,8 @@ interface ModReadout {
   format: (v: number) => string;
   /** Note: its Mod moves in note units (−1…1), half the slider's travel. */
   half?: boolean;
+  /** The source's own picture under the slider (a drum's hits, an LFO's wave; A Drone you can see). */
+  pic?: HTMLCanvasElement;
 }
 const modReadouts = new Map<string, ModReadout>();
 
@@ -2085,7 +2116,16 @@ function withMod(
     },
   );
   depth.classList.add("vane-bipolar", "vane-mod-depth-slider");
-  if (!isDrum(line.src)) return h("div", { class: "vane-mod-cell" }, slider, row, depth);
+  const pic =
+    isDrum(line.src) || isLfo(line.src)
+      ? h("canvas", { class: "vane-mod-pic", "aria-hidden": "true" })
+      : null;
+  if (pic) {
+    const r = modReadouts.get(key);
+    if (r) r.pic = pic;
+  }
+  if (!isDrum(line.src))
+    return h("div", { class: "vane-mod-cell" }, slider, ...(pic ? [pic] : []), row, depth);
   // A drum line: its shape one line under, opening the shape controls in place.
   const v = drumVoice(line.src);
   const shapeKey = `${id}|${key}`;
@@ -2118,7 +2158,16 @@ function withMod(
     shape.el.hidden = !now;
     toggle.setAttribute("aria-expanded", String(now));
   });
-  return h("div", { class: "vane-mod-cell" }, slider, row, depth, toggle, shape.el);
+  return h(
+    "div",
+    { class: "vane-mod-cell" },
+    slider,
+    ...(pic ? [pic] : []),
+    row,
+    depth,
+    toggle,
+    shape.el,
+  );
 }
 /** The Drone Mod lines whose drum shape is open (lane|key). */
 const droneShapesOpen = new Set<string>();
@@ -2129,6 +2178,27 @@ function modKeyLabel(key: string): string {
 }
 
 /** Each frame: the bands where each Mod line may swing its slider, and (playing) the tick where it is now. */
+/** A Mod line's source under its slider: a drum's hits in the bar, or an LFO's wave over a bar; now as a tick. */
+function drawModPic(
+  cv: HTMLCanvasElement,
+  src: DroneSource,
+  t: ReturnType<typeof transport>,
+): void {
+  const beat = t.running ? t.beatAt(sharedNow()) : driver.sentTo;
+  const start = Math.floor(beat / 4) * 4;
+  const now = t.running ? (beat - start) / 4 : null;
+  const voice = hitSourceVoice(src);
+  if (voice) {
+    const from = t.running ? start : start - 4;
+    const list = hits.between(voice, from, from + 4).map((x) => (x.beat - from) / 4);
+    drawModSource(cv, seeColors(), { hits: list, now });
+    return;
+  }
+  if (isLfo(src)) {
+    const wave = Array.from({ length: 49 }, (_, i) => lfoValuesAt(start + (i / 48) * 4)[src] ?? 0);
+    drawModSource(cv, seeColors(), { wave, now });
+  }
+}
 function paintModBands(withText: boolean): void {
   if (!modReadouts.size) return;
   const t = transport();
@@ -2144,6 +2214,7 @@ function paintModBands(withText: boolean): void {
       continue;
     }
     const base = r.base();
+    if (r.pic) drawModPic(r.pic, line.src, t);
     const scaled: DroneMod = r.half ? { ...line, depth: line.depth / 2 } : line;
     const lfo = isLfo(line.src) ? globalLfos?.lfos[lfoIndex(line.src)] : null;
     const [lo, hi] = modBand(scaled, base, lfo ? lfoRange(lfo) : undefined);
@@ -2176,6 +2247,224 @@ function paintModBands(withText: boolean): void {
     }
   }
 }
+
+// ---- A Drone you can see (Peter, 2026-12-03: "no visuals, no feedback, nothing beautiful and elegant to help the
+// artist understand what they are doing and why they should care"; mockup "VANE — a Drone you can see", approved as
+// drawn). Every Drone section opens on a picture of the sound and one sentence of what you'll hear; its closed line
+// carries a thumbnail of the picture. Pictures move only while it plays (drawDroneSee); still with reduced motion.
+
+interface SeePart {
+  cv: HTMLCanvasElement;
+  /** What the picture shows now; a change (or a new size) redraws it. */
+  key: () => string;
+  draw: (cv: HTMLCanvasElement) => void;
+  /** Redrawn every frame while the Drone plays (the pulse, a moving filter). */
+  live?: () => boolean;
+  last: string;
+}
+let seeParts: SeePart[] = [];
+const seeWords = new Map<string, HTMLElement>();
+function seeColors(): SeeColors {
+  if (!colors) readColors();
+  const c = colors!;
+  return {
+    tone: c.tones[0],
+    brass: c.brass,
+    ink: c.ink,
+    sub: c.sub,
+    div: c.div,
+    wash: c.wash,
+    paper: c.paper,
+  };
+}
+function seePart(
+  cls: string,
+  key: () => string,
+  draw: (cv: HTMLCanvasElement) => void,
+  live?: () => boolean,
+): HTMLCanvasElement {
+  const cv = h("canvas", { class: cls, "aria-hidden": "true" });
+  seeParts.push({ cv, key, draw, live, last: "" });
+  return cv;
+}
+function drawDroneSee(): void {
+  if (!seeParts.length || detail.hidden) return;
+  if (seeParts.some((p) => !p.cv.isConnected))
+    seeParts = seeParts.filter((p) => p.cv.isConnected || !p.last);
+  for (const part of seeParts) {
+    if (!part.cv.isConnected || !part.cv.clientWidth) continue;
+    const k = `${part.key()}|${part.cv.clientWidth}x${part.cv.clientHeight}`;
+    if (k === part.last && !(part.live?.() && !reducedMotion.matches)) continue;
+    part.last = k;
+    part.draw(part.cv);
+  }
+}
+const midiHz = (m: number) => 440 * 2 ** ((m - 69) / 12);
+const dbOf = (gain: number) => (gain > 0 ? 20 * Math.log10(gain) : -60);
+const dronePlaying = (l: LaneState) => transport().running && driver.playing && !l.mute;
+
+/** Pitch & pulse: the scale as a ladder and two bars of the pulse around now. */
+function pitchView(l: LaneState) {
+  const sc = SCALES.find((x) => x.id === l.droneScale) ?? null;
+  const steps = sc ? [...sc.steps, 12] : Array.from({ length: 13 }, (_, i) => i);
+  const base = l.root + 12 * (l.octave + 1);
+  const rungsMidi = steps.map((st) => base + st);
+  const nearest = (m: number) =>
+    rungsMidi.reduce(
+      (best, r, i) => (Math.abs(r - m) < Math.abs(rungsMidi[best] - m) ? i : best),
+      0,
+    );
+  const lit = nearest(droneNote(l));
+  const line = l.mods.note;
+  let reach: [number, number] | null = null;
+  if (line) {
+    const [a, b] = modBand({ ...line, depth: line.depth / 2 }, (l.note + 1) / 2);
+    reach = [
+      nearest(droneNote({ ...l, note: a * 2 - 1 })),
+      nearest(droneNote({ ...l, note: b * 2 - 1 })),
+    ];
+  }
+  const interval = droneInterval(l.rate, l.rateSnap);
+  return { rungs: rungsMidi.map((m) => noteName(m)), lit, reach, interval, sc, step: 4 / interval };
+}
+function pitchWords(l: LaneState): string {
+  const v = pitchView(l);
+  const move = noteMoveText(l.note, l.noteSnap, !!l.droneScale);
+  const degree = move === "root" ? "the root" : move;
+  return pitchSentence(
+    noteName(droneNote(l)),
+    degree,
+    v.sc ? `${NOTE_NAMES[l.root]} ${v.sc.name.toLowerCase()}` : null,
+    v.interval,
+    Math.round(10 + l.gate * 90),
+  );
+}
+function drawPitchOf(l: LaneState, cv: HTMLCanvasElement, mini = false): void {
+  const v = pitchView(l);
+  const t = transport();
+  const running = dronePlaying(l);
+  const now = t.running ? t.beatAt(sharedNow()) : driver.sentTo;
+  const span = mini ? 4 : 8;
+  const sent = driver.sent
+    .filter((x) => x.lane === l.id && x.beat + x.length > now - span / 2)
+    .map((x) => ({
+      beat: x.beat,
+      length: x.length,
+      accent: Math.abs(x.beat - Math.round(x.beat)) < 1e-6,
+    }));
+  const ahead = (driver.preview(l.id, now + span / 2) ?? [])
+    .filter((x) => x.midi !== null)
+    .map((x) => ({
+      beat: x.beat,
+      length: x.lengthBeats,
+      accent: Math.abs(x.beat - Math.round(x.beat)) < 1e-6,
+    }));
+  drawPitch(cv, seeColors(), {
+    rungs: v.rungs,
+    lit: v.lit,
+    reach: v.reach,
+    notes: [...sent, ...ahead],
+    now,
+    span,
+    step: v.step,
+    running,
+    mini,
+  });
+}
+
+/** Filter: where the cutoff is now (with its Mod), its reach. */
+function filterView(l: LaneState) {
+  const fc = cutoffHz(l.filter, l.cutoff);
+  const line = l.mods.cutoff;
+  let band: [number, number] | null = null;
+  let now: number | null = null;
+  let mod: { by: string; to: number; from?: number; drum?: boolean } | null = null;
+  if (line && l.filter !== "off") {
+    const lfo = isLfo(line.src) ? globalLfos?.lfos[lfoIndex(line.src)] : null;
+    const [a, b] = modBand(line, l.cutoff, lfo ? lfoRange(lfo) : undefined);
+    band = [cutoffHz(l.filter, a), cutoffHz(l.filter, b)];
+    const far = Math.abs(b - l.cutoff) >= Math.abs(a - l.cutoff) ? b : a;
+    mod = hitSourceVoice(line.src)
+      ? {
+          by: sourceLabel(line.src)
+            .replace(/^PETRA · /, "")
+            .toLowerCase(),
+          to: cutoffHz(l.filter, far),
+          drum: true,
+        }
+      : { by: sourceLabel(line.src), from: cutoffHz(l.filter, a), to: cutoffHz(l.filter, b) };
+    if (dronePlaying(l))
+      now = cutoffHz(l.filter, Math.max(0, Math.min(1, l.cutoff + modOffset(line, sourcesNow()))));
+  }
+  return { fc, band, now, mod, f0: midiHz(droneNote(l)) };
+}
+function filterWords(l: LaneState): string {
+  const v = filterView(l);
+  return filterSentence(l.filter, noteName(droneNote(l)), v.f0, v.fc, l.reso, v.mod);
+}
+function drawFilterOf(l: LaneState, cv: HTMLCanvasElement, mini = false): void {
+  const v = filterView(l);
+  drawFilter(cv, seeColors(), {
+    filter: l.filter,
+    fc: v.fc,
+    reso: l.reso,
+    f0: v.f0,
+    band: v.band,
+    now: v.now,
+    mini,
+  });
+}
+
+/** Sends: the room, and how many of the first three echoes you'd hear. */
+function heardEchoes(l: LaneState, beats: number, feedback: number): number {
+  const step = droneStepBeats(droneInterval(l.rate, l.rateSnap));
+  return echoesOf(beats, step, feedback, 3).filter((e) => !e.onNote).length;
+}
+function sendsWords(l: LaneState): string {
+  const d = host?.mixDelay?.() ?? null;
+  return sendsSentence(
+    sendDb(l.reverb),
+    sendDb(l.delay),
+    d ? delayWords(delayTimeText(d.beats)) : null,
+    d && l.delay > 0.001 ? heardEchoes(l, d.beats, d.feedback) : null,
+  );
+}
+function drawRoomOf(l: LaneState, cv: HTMLCanvasElement, mini = false): void {
+  drawRoom(cv, seeColors(), {
+    levelDb: dbOf(gainFromFader(l.level)),
+    reverbDb: sendDb(l.reverb),
+    delayDb: sendDb(l.delay),
+    feedback: host?.mixDelay?.()?.feedback ?? 35,
+    mini,
+  });
+}
+function drawEchoesOf(l: LaneState, cv: HTMLCanvasElement, mini = false): void {
+  const d = host?.mixDelay?.() ?? null;
+  if (!d) return;
+  const step = droneStepBeats(droneInterval(l.rate, l.rateSnap));
+  drawEchoes(cv, seeColors(), { step, echoes: echoesOf(d.beats, step, d.feedback), mini });
+}
+/** The sentence and the picture, side by side, at the top of a section. */
+function seeBlock(kind: string, words: string, pic: HTMLElement): HTMLElement {
+  const p = h("p", { class: "vane-see-words", "data-vane": `see-${kind}` }, words);
+  seeWords.set(kind, p);
+  return h("div", { class: "vane-see" }, p, pic);
+}
+/** A slider moved: each section's sentence follows (its picture redraws by itself). */
+function refreshSeeWords(l: LaneState): void {
+  const words: Record<string, () => string> = {
+    pitch: () => pitchWords(l),
+    filter: () => filterWords(l),
+    sends: () => sendsWords(l),
+  };
+  for (const [kind, f] of Object.entries(words)) {
+    const el = seeWords.get(kind);
+    const text = f();
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+}
+const dialValues = (ins: StudioInsert): DialValues =>
+  Object.fromEntries(ins.dials.map((d) => [d.key, d.value]));
 
 /** The Drone's always-shown line: where it plays, its note and rate, the note now. */
 function droneHeadSub(l: LaneState): string {
@@ -2374,13 +2663,76 @@ function paintDronePanel(l: LaneState): void {
   const canSend = !!host?.setMixSends;
   const canFilter = !!source?.sendControls && !!l.target && /^astrid-synth/.test(l.target);
   const specs = droneSpecs(l);
+  seeParts = [];
+  seeWords.clear();
+  const lid = l.id;
+  const cur = () => lane(lid);
+  const live = () => dronePlaying(cur());
+  const pitchKey = () =>
+    JSON.stringify([
+      cur().root,
+      cur().octave,
+      cur().droneScale,
+      cur().note,
+      cur().rate,
+      cur().rateSnap,
+      cur().gate,
+      cur().mods.note,
+    ]);
+  const filterKey = () =>
+    JSON.stringify([
+      cur().filter,
+      cur().cutoff,
+      cur().reso,
+      cur().root,
+      cur().octave,
+      cur().note,
+      cur().mods.cutoff,
+    ]);
+  const roomKey = () =>
+    JSON.stringify([cur().level, cur().reverb, cur().delay, host?.mixDelay?.()]);
+  const echoKey = () => JSON.stringify([cur().rate, cur().rateSnap, host?.mixDelay?.()]);
+  const filterLive = () => live() && !!cur().mods.cutoff;
+  const thumbs = {
+    pitch: seePart("vane-sec-thumb", pitchKey, (cv) => drawPitchOf(cur(), cv, true), live),
+    filter: seePart("vane-sec-thumb", filterKey, (cv) => drawFilterOf(cur(), cv, true), filterLive),
+    sends: seePart("vane-sec-thumb", roomKey, (cv) => drawRoomOf(cur(), cv, true)),
+    delay: seePart("vane-sec-thumb", echoKey, (cv) => drawEchoesOf(cur(), cv, true)),
+    inserts: seePart(
+      "vane-sec-thumb",
+      () =>
+        JSON.stringify((insertsOf(cur()) ?? []).map((x) => [x.type, x.dials.map((d) => d.value)])),
+      (cv) => {
+        const first = (insertsOf(cur()) ?? [])[0];
+        if (first) drawInsert(cv, seeColors(), first.type, dialValues(first));
+        else cv.getContext("2d")?.clearRect(0, 0, cv.width, cv.height);
+      },
+    ),
+  };
+  const pitchSee = seeBlock(
+    "pitch",
+    pitchWords(l),
+    seePart("vane-see-pic vane-see-pitch", pitchKey, (cv) => drawPitchOf(cur(), cv), live),
+  );
+  const filterSee = seeBlock(
+    "filter",
+    filterWords(l),
+    seePart("vane-see-pic", filterKey, (cv) => drawFilterOf(cur(), cv), filterLive),
+  );
+  const sendsSee = seeBlock(
+    "sends",
+    sendsWords(l),
+    seePart("vane-see-pic vane-see-room", roomKey, (cv) => drawRoomOf(cur(), cv)),
+  );
   detail.style.setProperty("--vane-lane", `var(--vane-tone-${laneTone(l)})`);
   detail.replaceChildren(
     laneHead(l, droneHeadSub(l), [modToggle]),
     laneSection({
       ...specs[0],
       label: "Pitch & pulse",
+      thumb: thumbs.pitch,
       body: [
+        pitchSee,
         h(
           "div",
           { class: "vane-drone-grid" },
@@ -2437,7 +2789,9 @@ function paintDronePanel(l: LaneState): void {
     laneSection({
       ...specs[1],
       label: "Filter",
+      thumb: thumbs.filter,
       body: [
+        filterSee,
         h(
           "div",
           { class: "vane-drone-grid vane-drone-rule" },
@@ -2474,7 +2828,9 @@ function paintDronePanel(l: LaneState): void {
     laneSection({
       ...specs[2],
       label: "Sends",
+      thumb: thumbs.sends,
       body: [
+        sendsSee,
         h(
           "div",
           { class: "vane-drone-grid vane-drone-rule" },
@@ -2498,8 +2854,13 @@ function paintDronePanel(l: LaneState): void {
         ),
       ],
     }),
-    laneSection({ ...specs[3], label: "Delay · B time", body: [delayTimeRow(lane(id))] }),
-    laneSection({ ...specs[4], label: "Inserts", body: insertsSection(l) }),
+    laneSection({
+      ...specs[3],
+      label: "Delay · B time",
+      thumb: thumbs.delay,
+      body: [delayTimeRow(lane(id))],
+    }),
+    laneSection({ ...specs[4], label: "Inserts", thumb: thumbs.inserts, body: insertsSection(l) }),
   );
 }
 
@@ -2527,32 +2888,29 @@ function delayTimeRow(l: LaneState): HTMLElement {
     "div",
     { class: "vane-snap" },
     h("span", { class: "vane-snap-label" }, "Time"),
+    // Each time says how many of the first three echoes you'd hear at this Rate (A Drone you can see).
     ...DELAY_TIMES.map((t) =>
-      quietToggle(t.label, t === on, `delay-time-${t.label.replace(/[^a-z0-9]+/gi, "-")}`, () => {
-        host?.setMixDelay?.(t.beats);
-        refreshDelayTime();
-      }),
+      quietToggle(
+        `${t.label} · hear ${heardEchoes(l, t.beats, d.feedback)}`,
+        t === on,
+        `delay-time-${t.label.replace(/[^a-z0-9]+/gi, "-")}`,
+        () => {
+          host?.setMixDelay?.(t.beats);
+          refreshDelayTime();
+        },
+      ),
     ),
   );
   const step = droneStepBeats(droneInterval(l.rate, l.rateSnap));
-  const span = Math.max(4 * d.beats + step, 3);
-  const pic = h("div", {
-    class: "vane-echoes",
-    role: "img",
-    "aria-label": "",
-  });
-  for (let b = 0; b <= span + 1e-6; b += step) {
-    const tick = h("span", { class: "vane-echo-note" });
-    tick.style.setProperty("--vane-x", `${((b / span) * 100).toFixed(2)}%`);
-    pic.append(tick);
-  }
   const echoes = echoesOf(d.beats, step, d.feedback);
-  for (const e of echoes) {
-    const mark = h("span", { class: "vane-echo", "data-on-note": e.onNote ? "true" : undefined });
-    mark.style.setProperty("--vane-x", `${((e.beat / span) * 100).toFixed(2)}%`);
-    mark.style.setProperty("--vane-h", `${Math.max(30, e.level * 100).toFixed(0)}%`);
-    pic.append(mark);
-  }
+  // One note and its echoes against the pulse, hidden ones outlined in Brass (A Drone you can see).
+  const lid = l.id;
+  const pic = seePart(
+    "vane-see-pic vane-see-echoes",
+    () => JSON.stringify([lane(lid).rate, lane(lid).rateSnap, host?.mixDelay?.()]),
+    (cv) => drawEchoesOf(lane(lid), cv),
+  );
+  pic.setAttribute("role", "img");
   const hidden = echoes.findIndex((e) => e.onNote);
   const ord = ["1st", "2nd", "3rd", "4th"];
   const said =
@@ -2646,10 +3004,83 @@ function insertsSection(l: LaneState): HTMLElement[] {
         h("div", {}),
       ),
     ];
+  // A Drone you can see (approved): the chain left to right, as on the strip; each Insert a card with a picture of
+  // what it does and one line; its dials under "Dials ▸".
+  const chain = h(
+    "div",
+    { class: "vane-ins-chain", "aria-label": "Signal chain" },
+    h("span", { class: "vane-ins-node" }, target ?? "Its instrument"),
+    ...list.flatMap((ins) => [
+      h("span", { class: "vane-ins-arrow", "aria-hidden": "true" }, "→"),
+      h("span", { class: "vane-ins-node", "data-on": ins.bypass ? undefined : "true" }, ins.label),
+    ]),
+    h("span", { class: "vane-ins-arrow", "aria-hidden": "true" }, "→"),
+    h("span", { class: "vane-ins-node" }, "Mix · sends A, B"),
+  );
+  const cards = h(
+    "div",
+    { class: "vane-ins-cards" },
+    ...list.map((ins, n) => insertCard(l, ins, n)),
+  );
   return [
     h("div", { class: "vane-drone-grid vane-drone-rule vane-inserts-head" }, head),
-    ...list.map((ins, n) => insertBlock(l, ins, n)),
+    chain,
+    cards,
+    ...list
+      .filter((ins) => insertsDials.has(`${l.id}|${ins.ref}`))
+      .map((ins) => insertBlock(l, ins, list.indexOf(ins))),
   ];
+}
+/** Which Inserts show their dials (by lane and Insert): closed by default. */
+const insertsDials = new Set<string>();
+function insertCard(l: LaneState, ins: StudioInsert, n: number): HTMLElement {
+  const key = `${l.id}|${ins.ref}`;
+  const open = insertsDials.has(key);
+  const lid = l.id;
+  const now = () => (insertsOf(lane(lid)) ?? []).find((x) => x.ref === ins.ref) ?? ins;
+  const words = h("p", { class: "vane-ins-words" }, insertWords(ins.type, dialValues(ins)));
+  const nums = h("span", { class: "vane-mono vane-sub vane-ins-nums" });
+  const numsOf = (x: StudioInsert) =>
+    x.dials
+      .filter((d) => !d.more)
+      .slice(0, 5)
+      .map((d) => `${d.label.toLowerCase()} ${d.text}`)
+      .join(" · ");
+  nums.textContent = numsOf(ins);
+  const pic = seePart(
+    "vane-ins-pic",
+    () => JSON.stringify(now().dials.map((d) => d.value)),
+    (cv) => {
+      const x = now();
+      drawInsert(cv, seeColors(), x.type, dialValues(x));
+      const w = insertWords(x.type, dialValues(x));
+      if (words.textContent !== w) words.textContent = w;
+      const nm = numsOf(x);
+      if (nums.textContent !== nm) nums.textContent = nm;
+    },
+  );
+  pic.setAttribute("role", "img");
+  pic.setAttribute("aria-label", `${ins.label}: what it does to the sound`);
+  return h(
+    "div",
+    { class: "vane-ins-card", "data-insert": ins.type },
+    h(
+      "div",
+      { class: "vane-ins-card-head" },
+      h("span", { class: "vane-mono vane-sub" }, String(n + 1).padStart(2, "0")),
+      h("span", { class: "vane-insert-name" }, ins.label),
+      ...(ins.bypass ? [h("span", { class: "vane-sub" }, "bypassed")] : []),
+      h("span", { class: "vane-detail-gap" }),
+      quietToggle(open ? "Dials ▾" : "Dials ▸", open, `ins-dials-${n}`, () => {
+        if (open) insertsDials.delete(key);
+        else insertsDials.add(key);
+        paintDetail();
+      }),
+    ),
+    pic,
+    words,
+    nums,
+  );
 }
 
 function insertBlock(l: LaneState, ins: StudioInsert, n: number): HTMLElement {
@@ -4141,6 +4572,53 @@ function paintStatus(): void {
           : "Play plays VANE's lanes alone. The Studio's Play plays everything.";
   statusLine.textContent = `${where}  ${place ? `${laneLabel(state, l)} · step ${place.steps.toLocaleString()}` : ""}`;
 }
+// ---- Keys lanes played from VANE (Peter, 2026-12-03: "If I'm in a Lane and it's in Keys mode, I should be able to
+// play the keyboard and hear the instrument it is targeting"). While a Keys lane is selected on the Lanes view, the
+// Studio hands VANE's computer keys and MIDI keys to the instrument the lane listens to (its Keys from, else its own
+// instrument): it plays them, reports them as played, and the lane arpeggiates what is held.
+
+let keysRoutedTo: string | null = null;
+/** Where the selected lane's keys are played, or null (not a Keys lane, or no instrument). */
+function keysTarget(): string | null {
+  if (view !== "lanes") return null;
+  const l = state.lanes.find((x) => x.id === state.selected);
+  if (!l || l.kind !== "arp" || l.source !== "keys") return null;
+  return l.keysFrom ?? l.target ?? null;
+}
+function syncKeysRoute(): void {
+  const to = keysTarget();
+  if (to === keysRoutedTo) return;
+  keysRoutedTo = to;
+  try {
+    host?.playKeysOn?.(to);
+  } catch {
+    // an older Studio
+  }
+}
+/** Keys typed inside VANE's own frame go where the Studio's would (not into a field or a list being typed in). */
+const typesHere = (t: EventTarget | null) => {
+  const el = t as HTMLElement | null;
+  if (!el?.tagName) return false;
+  if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
+  if (el.tagName !== "INPUT") return false;
+  const type = (el as HTMLInputElement).type;
+  return !["range", "button", "checkbox", "radio", "submit"].includes(type);
+};
+for (const type of ["keydown", "keyup"] as const)
+  document.addEventListener(type, (e) => {
+    if (!keysRoutedTo || !host?.forwardKey) return;
+    if (type === "keydown" && (e.ctrlKey || e.metaKey || e.isComposing || typesHere(e.target)))
+      return;
+    const taken = host.forwardKey(type, {
+      code: e.code,
+      key: e.key,
+      shiftKey: e.shiftKey,
+      altKey: e.altKey,
+      repeat: e.repeat,
+    });
+    if (taken) e.preventDefault();
+  });
+
 function paint(): void {
   for (const [v, b] of viewButtons) b.setAttribute("aria-current", v === view ? "page" : "false");
   lanesView.hidden = view !== "lanes";
@@ -4157,6 +4635,7 @@ function paint(): void {
   else paintMod();
   paintStatus();
   addButton.disabled = state.lanes.length >= MAX_LANES;
+  syncKeysRoute();
 }
 
 sync();
@@ -4220,6 +4699,7 @@ const frame = (ts: number) => {
   if (view === "lanes") {
     drawWeave();
     drawOpen(ts);
+    drawDroneSee();
     paintModBands(true);
   } else if (view === "catch") drawCatch();
   else if (view === "mod") paintDrums();
