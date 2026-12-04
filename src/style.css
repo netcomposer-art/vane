@@ -542,10 +542,12 @@
   flex-direction: column;
   align-items: stretch;
   gap: var(--nc-ui-space-24);
-  padding: var(--nc-ui-space-24) var(--nc-ui-space-24);
+  padding: var(--nc-ui-space-24) var(--nc-ui-space-24) var(--nc-ui-space-24) var(--nc-ui-space-28);
   border: var(--nc-ui-hairline) solid var(--nc-ui-divider);
   border-radius: var(--nc-ui-radius-xs);
-  background: var(--nc-ui-module-bg);
+  /* The selected lane's own Parchment and edge bar (Peter, 2026-12-04): where the panel ends is plain while scrolling. */
+  background: var(--vane-parchment);
+  box-shadow: inset var(--nc-ui-space-4) 0 0 var(--vane-lane, var(--vane-indigo));
 }
 .vane-drone-head {
   display: flex;
@@ -1107,7 +1109,8 @@
   flex-direction: column;
   gap: var(--nc-ui-space-20);
   padding: var(--nc-ui-space-20) var(--nc-ui-space-24) var(--nc-ui-space-24) var(--nc-ui-space-28);
-  background: var(--nc-ui-module-bg-stack-1);
+  /* The selected lane's own Parchment (Peter, 2026-12-04): where the panel ends is plain while scrolling. */
+  background: var(--vane-parchment);
   border: var(--nc-ui-hairline) solid var(--nc-ui-divider);
   box-shadow: inset var(--nc-ui-space-4) 0 0 var(--vane-lane, var(--vane-indigo));
 }
