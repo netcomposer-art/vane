@@ -2378,13 +2378,21 @@ function filterView(l: LaneState) {
   const line = l.mods.cutoff;
   let band: [number, number] | null = null;
   let now: number | null = null;
-  let mod: { by: string; to: number } | null = null;
+  let mod: { by: string; to: number; from?: number; drum?: boolean } | null = null;
   if (line && l.filter !== "off") {
     const lfo = isLfo(line.src) ? globalLfos?.lfos[lfoIndex(line.src)] : null;
     const [a, b] = modBand(line, l.cutoff, lfo ? lfoRange(lfo) : undefined);
     band = [cutoffHz(l.filter, a), cutoffHz(l.filter, b)];
     const far = Math.abs(b - l.cutoff) >= Math.abs(a - l.cutoff) ? b : a;
-    mod = { by: sourceLabel(line.src), to: cutoffHz(l.filter, far) };
+    mod = hitSourceVoice(line.src)
+      ? {
+          by: sourceLabel(line.src)
+            .replace(/^PETRA · /, "")
+            .toLowerCase(),
+          to: cutoffHz(l.filter, far),
+          drum: true,
+        }
+      : { by: sourceLabel(line.src), from: cutoffHz(l.filter, a), to: cutoffHz(l.filter, b) };
     if (dronePlaying(l))
       now = cutoffHz(l.filter, Math.max(0, Math.min(1, l.cutoff + modOffset(line, sourcesNow()))));
   }
@@ -2392,10 +2400,7 @@ function filterView(l: LaneState) {
 }
 function filterWords(l: LaneState): string {
   const v = filterView(l);
-  const sentence = filterSentence(l.filter, noteName(droneNote(l)), v.f0, v.fc, l.reso, v.mod);
-  return v.mod
-    ? sentence.replace(` ${v.mod.by} moves it`, ` ${v.mod.by}: on each move it goes`)
-    : sentence;
+  return filterSentence(l.filter, noteName(droneNote(l)), v.f0, v.fc, l.reso, v.mod);
 }
 function drawFilterOf(l: LaneState, cv: HTMLCanvasElement, mini = false): void {
   const v = filterView(l);

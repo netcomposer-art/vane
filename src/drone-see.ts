@@ -118,7 +118,7 @@ export function filterSentence(
   f0: number,
   fc: number,
   reso: number,
-  mod?: { by: string; to: number } | null,
+  mod?: { by: string; to: number; from?: number; drum?: boolean } | null,
 ): string {
   if (filter === "off")
     return `Open: every one of ${note}'s harmonics comes through, bright and full.`;
@@ -135,7 +135,10 @@ export function filterSentence(
     core = `Takes away ${note}'s lowest ${countWord(all - n)} harmonic${all - n === 1 ? "" : "s"}${ring}: ${all - n >= 3 ? "thin and airy" : "lighter"}.`;
   else
     core = `Keeps ${countWord(n)} of ${note}'s harmonics around ${khz(fc)}${ring}: nasal, vocal.`;
-  if (mod) core += ` ${mod.by} moves it to ${khz(mod.to)}.`;
+  if (mod)
+    core += mod.drum
+      ? ` Each ${mod.by} hit opens it to ${khz(mod.to)}.`
+      : ` ${mod.by} swings it between ${khz(Math.min(mod.from ?? fc, mod.to))} and ${khz(Math.max(mod.from ?? fc, mod.to))}.`;
   return core;
 }
 
@@ -146,20 +149,18 @@ export function sendsSentence(
   delayName: string | null,
   heard: number | null,
 ): string {
-  const verb =
+  const place =
     reverbDb <= -54
-      ? "no reverb"
-      : reverbDb < -20
-        ? "a touch of reverb"
-        : reverbDb < -10
-          ? "some reverb"
-          : "a lot of reverb";
-  const dry =
-    reverbDb <= -54 && delayDb <= -54 ? "Dry" : reverbDb > -10 ? "In a big space" : "Mostly dry";
-  if (delayDb <= -54) return `${dry}, ${verb}, no echo.`;
+      ? "Dry, no reverb"
+      : reverbDb < -24
+        ? "Mostly dry, a touch of reverb"
+        : reverbDb < -14
+          ? "Some reverb around it"
+          : "In a big wash of reverb";
+  if (delayDb <= -54) return `${place}, no echo.`;
   const echo = delayDb < -20 ? "a faint echo" : delayDb < -10 ? "an echo" : "a clear echo";
   const when = delayName ? ` ${delayName} behind` : "";
-  let s = `${dry}, ${verb}, ${echo}${when}.`;
+  let s = `${place}, ${echo}${when}.`;
   if (heard === 0) s += " At this rate every echo lands on a note: you won't hear them.";
   else if (heard !== null && heard < 3)
     s += ` You'll hear ${countWord(heard)} of the first three echoes.`;
