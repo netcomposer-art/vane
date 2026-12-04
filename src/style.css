@@ -1232,3 +1232,127 @@
 .vane-lanes > .vane-detail {
   margin: var(--nc-ui-space-16) 0;
 }
+
+/* Lane sections (Peter, 2026-12-03, mockup "VANE — lane sections", approved as drawn): the lane's line always shown,
+   then sections closed by default; a square says in use (filled, the lane's tone) or not (hollow). */
+.vane-lane-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--nc-ui-space-14);
+  padding-bottom: var(--nc-ui-space-12);
+  border-bottom: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+}
+.vane-lane-head .vane-open-name {
+  font-size: var(--nc-ui-font-size-md);
+}
+.vane-lane-head-sub {
+  font-size: var(--nc-ui-font-size-sm);
+}
+.vane-sec {
+  border-bottom: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+}
+.vane-sec-line {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  width: 100%;
+  display: grid;
+  grid-template-columns: var(--nc-ui-space-20) calc(var(--nc-ui-space-64) * 3) var(--nc-ui-space-14) minmax(
+      0,
+      1fr
+    ) auto;
+  gap: var(--nc-ui-space-14);
+  align-items: center;
+  padding: var(--nc-ui-space-12) 0;
+}
+.vane-sec-line:focus-visible {
+  outline: var(--nc-ui-focus-width) solid var(--nc-ui-focus-ring);
+  outline-offset: var(--nc-ui-control-gap);
+}
+.vane-sec-caret {
+  font-family: var(--nc-ui-font-readout);
+  font-size: var(--nc-ui-font-size-xs);
+  color: var(--nc-ui-text);
+}
+.vane-sec-mark {
+  width: var(--nc-ui-space-10);
+  height: var(--nc-ui-space-10);
+  box-sizing: border-box;
+  border: var(--nc-ui-hairline) solid var(--nc-ui-text-sub);
+}
+.vane-sec-mark[data-on] {
+  background: var(--vane-lane, var(--vane-indigo));
+  border-color: var(--vane-lane, var(--vane-indigo));
+}
+/* blinks with the notes (Notes, Pitch & pulse) or while a Mod line moves the section */
+.vane-sec[data-sec="arp-notes"] .vane-sec-mark[data-on],
+.vane-sec[data-sec="drone-pitch"] .vane-sec-mark[data-on] {
+  opacity: 0.45;
+  transition: opacity 0.08s linear;
+}
+.vane-sec .vane-sec-mark[data-on][data-lit] {
+  opacity: 1;
+}
+.vane-sec-mark[data-on][data-moving] {
+  animation: vane-sec-beat 0.5s linear infinite;
+}
+@keyframes vane-sec-beat {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  12% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vane-sec .vane-sec-mark[data-on] {
+    opacity: 1;
+    animation: none;
+    transition: none;
+  }
+}
+.vane-sec-sum {
+  font-size: var(--nc-ui-font-size-sm);
+  color: var(--nc-ui-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.vane-sec-mark:not([data-on]) ~ .vane-sec-sum {
+  color: var(--nc-ui-text-sub);
+}
+.vane-sec-moving {
+  font-size: var(--nc-ui-font-size-xs);
+  color: var(--vane-brass);
+  white-space: nowrap;
+}
+.vane-sec-body {
+  padding: var(--nc-ui-space-8) 0 var(--nc-ui-space-20);
+}
+.vane-sec-body[hidden] {
+  display: none;
+}
+.vane-sec-body > .vane-drone-rule {
+  border-top: 0;
+  padding-top: 0;
+}
+.vane-sec-body + .vane-sec-body,
+.vane-sec-body > .vane-drone-grid + .vane-drone-grid {
+  margin-top: var(--nc-ui-space-16);
+}
+/* inside a section its name is on the line already */
+.vane-sec[data-sec="drone-filter"] .vane-drone-key > .vane-label:first-child,
+.vane-sec[data-sec="drone-sends"] .vane-drone-key > .vane-label:first-child,
+.vane-sec[data-sec="drone-delay"] .vane-drone-key > .vane-label:first-child,
+.vane-sec[data-sec="drone-inserts"] .vane-drone-key > .vane-label:first-child {
+  display: none;
+}
+.vane-open .vane-open-top {
+  grid-template-columns: minmax(0, 2.4fr) minmax(0, 1.2fr);
+}
+.vane-shape-stops {
+  padding-top: var(--nc-ui-space-4);
+}

@@ -144,6 +144,7 @@ import {
   audible,
   cleanName,
   clearLane,
+  defaultLane,
   defaultState,
   droneNote,
   gainFromFader,
@@ -698,7 +699,19 @@ function apply(next: VaneState, rebuild = true): void {
   sync();
   reportUses();
   if (rebuild) paint();
-  else if (view === "lanes") refreshOpen();
+  else if (view === "lanes") {
+    refreshOpen();
+    refreshDroneLines();
+  }
+}
+/** A Drone slider moved: its section lines and top line follow (the panel itself stays). */
+function refreshDroneLines(): void {
+  const l = state.lanes.find((x) => x.id === state.selected);
+  if (!l || l.kind !== "drone" || detail.hidden) return;
+  for (const spec of droneSpecs(l)) updateSection(detail, spec);
+  const sub = detail.querySelector(".vane-lane-head-sub");
+  const text = droneHeadSub(l);
+  if (sub && sub.textContent !== text) sub.textContent = text;
 }
 const lane = (id: number) => state.lanes.find((l) => l.id === id)!;
 const setLane = (id: number, patch: Partial<LaneState>, rebuild = true) =>
@@ -1328,11 +1341,16 @@ function paintTable(): void {
 function paintDetail(): void {
   const l = lane(state.selected);
   detail.classList.toggle("vane-detail-drone", l.kind === "drone");
+  detail.hidden = l.kind !== "drone";
   if (l.kind === "drone") {
     paintDronePanel(l);
     return;
   }
-  const n = state.lanes.indexOf(l) + 1;
+  // An arp lane's Shape line, Undo, Clear and Delete are in its panel (Lane sections).
+  detail.replaceChildren();
+}
+/** The selected lane's Shape: the four orders its slider moves through (Peter, 2026-12-01). */
+function shapeStops(l: LaneState): HTMLElement {
   const picks = [0, 1, 2, 3].map((i) =>
     select(
       "vane-stop",
@@ -1351,27 +1369,13 @@ function paintDetail(): void {
       },
     ),
   );
-  detail.replaceChildren(
-    h("span", { class: "vane-detail-title" }, `${laneLabel(state, l)} · Shape moves through`),
+  return h(
+    "div",
+    { class: "vane-detail vane-shape-stops" },
     ...picks.flatMap((p, i) =>
       i ? [h("span", { class: "vane-arrow", "aria-hidden": "true" }, "→"), p] : [p],
     ),
     h("span", { class: "vane-sub" }, poolName(l)),
-    h("span", { class: "vane-detail-gap" }),
-    ...(undo
-      ? [
-          h("span", { class: "vane-sub" }, undo.label),
-          textButton("Undo", "undo", () => {
-            if (!undo) return;
-            const back = undo.state;
-            window.clearTimeout(undo.timer);
-            undo = null;
-            apply(back);
-          }),
-        ]
-      : []),
-    textButton("Clear lane", "clear", clearSelected),
-    textButton("Delete lane", "delete", () => deleteLane(l.id)),
   );
 }
 // ---- Living lanes (Peter, 2026-12-03: "show what's happening in each so the user feels engaged and encouraged to dig
@@ -1462,6 +1466,211 @@ function placeOpen(): void {
   if (row.previousElementSibling !== detail || detail.previousElementSibling !== openLane)
     row.before(openLane, detail);
 }
+// ---- Lane sections (Peter, 2026-12-03: "each panel element needs the collapse/expand function, collapsed by default
+// but with visual indicators that it is in use (if it is)"; mockup "VANE — lane sections", approved as drawn). A lane's
+// panel: one line always shown (name, where it plays, what it's doing; Open all, Clear, Delete), then sections closed
+// by default, each a line: ▸, its name, a square (filled in the lane's tone: in use; hollow: not), a one-line summary,
+// and in Brass what a Mod line is moving. Open / closed remembered per section kind in this browser.
+
+const SECTIONS_KEY = "netcomposer.vane.sections.v1";
+const openSections = ((): Set<string> => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SECTIONS_KEY) ?? "[]");
+    return new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+})();
+function saveSections(): void {
+  try {
+    localStorage.setItem(SECTIONS_KEY, JSON.stringify([...openSections]));
+  } catch {
+    // private window: open / closed lasts this visit
+  }
+}
+interface SectionSpec {
+  kind: string;
+  label: string;
+  /** In use: set away from its start, or sounding. */
+  use: boolean;
+  summary: string;
+  /** What a Mod line is moving here ("Cutoff moving (LFO 1)"). */
+  moving?: string;
+  body: (HTMLElement | null)[];
+}
+function setSectionOpen(sec: HTMLElement, open: boolean): void {
+  const kind = sec.dataset.sec ?? "";
+  if (open) openSections.add(kind);
+  else openSections.delete(kind);
+  const line = sec.querySelector<HTMLElement>(":scope > .vane-sec-line");
+  const body = sec.querySelector<HTMLElement>(":scope > .vane-sec-body");
+  line?.setAttribute("aria-expanded", String(open));
+  const caret = line?.querySelector(".vane-sec-caret");
+  if (caret) caret.textContent = open ? "▾" : "▸";
+  if (body) body.hidden = !open;
+}
+function laneSection(spec: SectionSpec): HTMLElement {
+  const isOpen = openSections.has(spec.kind);
+  const line = h(
+    "button",
+    {
+      class: "vane-sec-line",
+      type: "button",
+      "aria-expanded": String(isOpen),
+      "data-vane": `sec-${spec.kind}`,
+    },
+    h("span", { class: "vane-sec-caret", "aria-hidden": "true" }, isOpen ? "▾" : "▸"),
+    h("span", { class: "vane-label" }, spec.label),
+    h("span", {
+      class: "vane-sec-mark",
+      "aria-hidden": "true",
+      "data-on": spec.use ? "true" : undefined,
+      "data-moving": spec.moving ? "true" : undefined,
+    }),
+    h("span", { class: "vane-sec-sum" }, spec.summary),
+    h("span", { class: "vane-sec-moving" }, spec.moving ?? ""),
+  );
+  line.setAttribute(
+    "aria-label",
+    `${spec.label}: ${spec.use ? "in use" : "not in use"}. ${spec.summary}${spec.moving ? `. ${spec.moving}` : ""}`,
+  );
+  const body = h(
+    "div",
+    { class: "vane-sec-body", hidden: isOpen ? undefined : "" },
+    ...spec.body.filter((b): b is HTMLElement => !!b),
+  );
+  const sec = h("section", { class: "vane-sec", "data-sec": spec.kind }, line, body);
+  line.addEventListener("click", () => {
+    setSectionOpen(sec, body.hidden);
+    saveSections();
+  });
+  return sec;
+}
+/** A section's line, in place: its square and words (a slider moved; the Mix changed Delay B). */
+function updateSection(root: HTMLElement, spec: Omit<SectionSpec, "body" | "label">): void {
+  const sec = root.querySelector<HTMLElement>(`.vane-sec[data-sec="${spec.kind}"]`);
+  if (!sec) return;
+  const mark = sec.querySelector<HTMLElement>(".vane-sec-mark");
+  mark?.toggleAttribute("data-on", spec.use);
+  mark?.toggleAttribute("data-moving", !!spec.moving);
+  const sum = sec.querySelector(".vane-sec-sum");
+  if (sum && sum.textContent !== spec.summary) sum.textContent = spec.summary;
+  const mv = sec.querySelector(".vane-sec-moving");
+  if (mv && mv.textContent !== (spec.moving ?? "")) mv.textContent = spec.moving ?? "";
+}
+/** The lane's always-shown line: who it is, where it plays, what it's doing; Open all / Close all, Undo, Clear, Delete. */
+function laneHead(l: LaneState, sub: string, extra: HTMLElement[] = []): HTMLElement {
+  const panel = () => (l.kind === "drone" ? detail : openLane);
+  const all = textButton("Open all", "open-all", () => {
+    const secs = [...panel().querySelectorAll<HTMLElement>(".vane-sec")];
+    const anyClosed = secs.some((x) => !openSections.has(x.dataset.sec ?? ""));
+    for (const x of secs) setSectionOpen(x, anyClosed);
+    saveSections();
+    all.textContent = anyClosed ? "Close all" : "Open all";
+  });
+  const kinds = l.kind === "drone" ? DRONE_SECTIONS : ARP_SECTIONS;
+  if (kinds.every((k) => openSections.has(k))) all.textContent = "Close all";
+  return h(
+    "div",
+    { class: "vane-lane-head" },
+    h(
+      "span",
+      { class: "vane-open-name" },
+      h("span", { class: "vane-swatch", "aria-hidden": "true" }),
+      laneLabel(state, l),
+    ),
+    h("span", { class: "vane-sub vane-lane-head-sub" }, sub),
+    h("span", { class: "vane-detail-gap" }),
+    all,
+    ...extra,
+    ...(undo
+      ? [
+          h("span", { class: "vane-sub" }, undo.label),
+          textButton("Undo", "undo", () => {
+            if (!undo) return;
+            const back = undo.state;
+            window.clearTimeout(undo.timer);
+            undo = null;
+            apply(back);
+          }),
+        ]
+      : []),
+    textButton("Clear lane", "clear", clearSelected),
+    textButton("Delete lane", "delete", () => deleteLane(l.id)),
+  );
+}
+const ARP_SECTIONS = ["arp-notes", "arp-controls", "arp-shape"];
+const DRONE_SECTIONS = [
+  "drone-pitch",
+  "drone-filter",
+  "drone-sends",
+  "drone-delay",
+  "drone-inserts",
+];
+
+/** A Modulation source by name ("LFO 1 · Sine", "Energy", "Kick"). */
+function sourceLabel(src: string): string {
+  if ((LFO_SOURCES as readonly string[]).includes(src))
+    return droneSourceName(src as DroneSource, globalLfos);
+  return (SOURCE_NAMES as Record<string, string>)[src] ?? src;
+}
+/** "Density moving (LFO 1)": the sliders VANE's Modulation moves on this lane. */
+function arpMoving(l: LaneState): string {
+  if (state.mod.lane !== null && state.mod.lane !== l.id) return "";
+  const moved = new Map<SliderKey, string[]>();
+  for (const [src, row] of Object.entries(state.mod.amounts))
+    for (const [k, v] of Object.entries(row ?? {}))
+      if (v && Math.abs(v) > 0.001) {
+        const list = moved.get(k as SliderKey) ?? [];
+        list.push(sourceLabel(src));
+        moved.set(k as SliderKey, list);
+      }
+  if (!moved.size) return "";
+  const names = [...moved.keys()].map((k) => k[0].toUpperCase() + k.slice(1));
+  const srcs = [...new Set([...moved.values()].flat())];
+  return `${names.join(", ")} moving (${srcs.length > 2 ? `${srcs.length} sources` : srcs.join(", ")})`;
+}
+/** The Drone's Mod lines that move the given keys: "Cutoff moving (LFO 1)". */
+function droneMoving(l: LaneState, keys: (k: string) => boolean): string {
+  const lines = Object.entries(l.mods).filter(([k, m]) => keys(k) && m.src !== "off");
+  if (!lines.length) return "";
+  const srcs = [...new Set(lines.map(([, m]) => sourceLabel(m.src)))];
+  return `${lines.map(([k]) => modKeyLabel(k)).join(", ")} moving (${srcs.length > 2 ? `${srcs.length} sources` : srcs.join(", ")})`;
+}
+
+function arpSpecs(l: LaneState): Omit<SectionSpec, "body" | "label">[] {
+  const d = defaultLane(l.id, l.target);
+  const n = poolOf(l).length;
+  const changed = SLIDERS.some((k) => Math.abs(l[k] - d[k]) > 0.001);
+  const shapesChanged = l.shapes.join() !== d.shapes.join() || Math.abs(l.shape - d.shape) > 0.001;
+  return [
+    {
+      kind: "arp-notes",
+      use: transport().running && !l.mute,
+      summary: laneSentence(l, n)
+        .map((p) => p.text)
+        .join(""),
+    },
+    {
+      kind: "arp-controls",
+      use: changed,
+      summary: SLIDERS.map((k) => sliderWord(l, k, n)).join(" · "),
+      moving: arpMoving(l),
+    },
+    {
+      kind: "arp-shape",
+      use: shapesChanged,
+      summary: `${l.shapes.map(orderName).join(" → ")} · on ${shapeReadout(l, l.shape)}`,
+    },
+  ];
+}
+function arpHeadSub(l: LaneState): string {
+  const pool = poolOf(l);
+  const from = poolPhrase(l)
+    .replace(/^the /, "")
+    .replace(/^./, (ch) => ch.toUpperCase());
+  return `${l.target ? `Plays ${targetName(l.target)}` : "Plays nothing yet"} · ${from} · ${pool.length} note${pool.length === 1 ? "" : "s"} · ${LANE_RATES.find((r) => r.value === l.interval)?.short ?? ""} · ${l.barBeats}/${l.beatUnit}`;
+}
 function paintOpen(): void {
   const l = lane(state.selected);
   openLane.hidden = l.kind !== "arp";
@@ -1470,7 +1679,6 @@ function paintOpen(): void {
     openLane.replaceChildren();
     return;
   }
-  const pool = poolOf(l);
   const roll = h("canvas", {
     class: "vane-open-roll",
     role: "img",
@@ -1479,50 +1687,34 @@ function paintOpen(): void {
   const now = h("span", { class: "vane-sub vane-open-now", "data-vane": "open-now" });
   const words = h("div", { class: "vane-open-said" }, sentenceEl(l));
   const pics = picturesEl(l);
+  const [notes, controls, shape] = arpSpecs(l);
   openLane.style.setProperty("--vane-lane", `var(--vane-tone-${laneTone(l)})`);
   openLane.replaceChildren(
-    h(
-      "div",
-      { class: "vane-open-top" },
-      h(
-        "div",
-        { class: "vane-open-id" },
+    laneHead(l, arpHeadSub(l)),
+    laneSection({
+      ...notes,
+      label: "Notes",
+      body: [
         h(
-          "span",
-          { class: "vane-open-name" },
-          h("span", { class: "vane-swatch", "aria-hidden": "true" }),
-          laneLabel(state, l),
+          "div",
+          { class: "vane-open-top" },
+          roll,
+          h(
+            "div",
+            { class: "vane-open-words" },
+            h("span", { class: "vane-label vane-sub" }, "What it's doing"),
+            words,
+            now,
+          ),
         ),
-        h(
-          "span",
-          { class: "vane-sub" },
-          l.target ? `Plays ${targetName(l.target)}` : "Plays nothing yet",
-        ),
-        h("span", { class: "vane-label vane-sub" }, "Plays from"),
-        h(
-          "span",
-          {},
-          `${poolPhrase(l)
-            .replace(/^the /, "")
-            .replace(/^./, (ch) =>
-              ch.toUpperCase(),
-            )} · ${pool.length} note${pool.length === 1 ? "" : "s"}`,
-        ),
-      ),
-      roll,
-      h(
-        "div",
-        { class: "vane-open-words" },
-        h("span", { class: "vane-label vane-sub" }, "What it's doing"),
-        words,
-        now,
-      ),
-    ),
-    pics,
+      ],
+    }),
+    laneSection({ ...controls, label: "Controls", body: [pics] }),
+    laneSection({ ...shape, label: "Shape moves through", body: [shapeStops(l)] }),
   );
   open = { id: l.id, roll, now, words, pics };
 }
-/** A slider moved (or a Mod, Keys): the sentence and pictures follow, the roll keeps drawing. */
+/** A slider moved (or a Mod, Keys): the sentence, pictures and section lines follow; the roll keeps drawing. */
 function refreshOpen(): void {
   if (!open) return;
   const l = state.lanes.find((x) => x.id === open?.id);
@@ -1531,6 +1723,9 @@ function refreshOpen(): void {
   const pics = picturesEl(l);
   open.pics.replaceWith(pics);
   open.pics = pics;
+  for (const spec of arpSpecs(l).slice(1)) updateSection(openLane, spec);
+  const sub = openLane.querySelector(".vane-lane-head-sub");
+  if (sub) sub.textContent = arpHeadSub(l);
 }
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 let openPreview: { key: string; steps: { beat: number; length: number; note: number }[] } = {
@@ -1982,6 +2177,66 @@ function paintModBands(withText: boolean): void {
   }
 }
 
+/** The Drone's always-shown line: where it plays, its note and rate, the note now. */
+function droneHeadSub(l: LaneState): string {
+  const rate = rateText(droneInterval(l.rate, l.rateSnap), l.rateSnap).split(" · ")[0];
+  return `${l.target ? `Plays ${targetName(l.target)}` : "Plays nothing yet"} · ${poolName(l)} · ${rate} · now ${noteName(droneNote(l))}`;
+}
+const PITCH_KEYS = new Set(["rate", "note", "gate"]);
+const FILTER_KEYS = new Set(["cutoff", "reso"]);
+const SEND_KEYS = new Set(["reverb", "delay", "level"]);
+/** The Drone's sections as lines: in use, summary, what a Mod line moves (Lane sections, approved). */
+function droneSpecs(l: LaneState): Omit<SectionSpec, "body" | "label">[] {
+  const rate = rateText(droneInterval(l.rate, l.rateSnap), l.rateSnap).split(" · ")[0];
+  const f = DRONE_FILTERS.find((x) => x.id === l.filter);
+  const d = host?.mixDelay?.() ?? null;
+  const ins = insertsOf(l) ?? [];
+  const pitchMoving = droneMoving(l, (k) => PITCH_KEYS.has(k));
+  return [
+    {
+      kind: "drone-pitch",
+      use: (transport().running && !l.mute) || !!pitchMoving,
+      summary: `${noteName(droneNote(l))} · ${noteMoveText(l.note, l.noteSnap, !!l.droneScale)} · ${rate} · gate ${Math.round(10 + l.gate * 90)}%`,
+      moving: pitchMoving,
+    },
+    {
+      kind: "drone-filter",
+      use: l.filter !== "off",
+      summary:
+        l.filter === "off"
+          ? "Off"
+          : `${f?.label ?? l.filter} · ${hzText(cutoffHz(l.filter, l.cutoff))} · resonance ${Math.round(l.reso * 100)}%`,
+      moving: droneMoving(l, (k) => FILTER_KEYS.has(k)),
+    },
+    {
+      kind: "drone-sends",
+      use: l.reverb > 0.001 || l.delay > 0.001,
+      summary: `Reverb ${sendText(l.reverb)} · Delay ${sendText(l.delay)} · Level ${levelText(l.level)}`,
+      moving: droneMoving(l, (k) => SEND_KEYS.has(k)),
+    },
+    {
+      kind: "drone-delay",
+      use: !!d && l.delay > 0.001,
+      summary: d ? delaySummary(l, d) : "This Studio can't show Delay B's time yet",
+    },
+    {
+      kind: "drone-inserts",
+      use: ins.length > 0,
+      summary: ins.length
+        ? ins.map((x) => x.label).join(" · ")
+        : `None on ${l.target ? targetName(l.target) : "its instrument"}`,
+      moving: droneMoving(l, (k) => k.startsWith("ins:")),
+    },
+  ];
+}
+/** "1/8 dotted · the 2nd echo lands on a note". */
+function delaySummary(l: LaneState, d: { beats: number; feedback: number }): string {
+  const step = droneStepBeats(droneInterval(l.rate, l.rateSnap));
+  const hidden = echoesOf(d.beats, step, d.feedback).findIndex((e) => e.onNote);
+  const ord = ["1st", "2nd", "3rd", "4th"];
+  return `${delayTimeText(d.beats)} · ${hidden < 0 ? "every echo falls between the notes" : hidden === 0 ? "the echoes land on the notes" : `the ${ord[hidden]} echo lands on a note`}`;
+}
+
 function paintDronePanel(l: LaneState): void {
   const id = l.id;
   modReadouts.clear();
@@ -2118,138 +2373,133 @@ function paintDronePanel(l: LaneState): void {
   const target = l.target ? targetName(l.target) : null;
   const canSend = !!host?.setMixSends;
   const canFilter = !!source?.sendControls && !!l.target && /^astrid-synth/.test(l.target);
+  const specs = droneSpecs(l);
+  detail.style.setProperty("--vane-lane", `var(--vane-tone-${laneTone(l)})`);
   detail.replaceChildren(
-    h(
-      "div",
-      { class: "vane-drone-head" },
-      h("span", { class: "vane-label" }, laneLabel(state, l)),
-      h(
-        "span",
-        { class: "vane-sub" },
-        "The key's root on every step, at the Studio's tempo: a note beat.",
-      ),
-      h("span", { class: "vane-detail-gap" }),
-      modToggle,
-      ...(undo
-        ? [
-            h("span", { class: "vane-sub" }, undo.label),
-            textButton("Undo", "undo", () => {
-              if (!undo) return;
-              const back = undo.state;
-              window.clearTimeout(undo.timer);
-              undo = null;
-              apply(back);
-            }),
-          ]
-        : []),
-      textButton("Clear lane", "clear", clearSelected),
-      textButton("Delete lane", "delete", () => deleteLane(l.id)),
-    ),
-    h(
-      "div",
-      { class: "vane-drone-grid" },
-      h(
-        "div",
-        { class: "vane-drone-key" },
-        h("span", { class: "vane-label vane-sub" }, "Key"),
-        h("div", { class: "vane-pair" }, rootPick, octPick),
-        h("span", { class: "vane-label vane-sub" }, "Scale (optional)"),
-        scalePick,
-        nowNote,
-      ),
-      h(
-        "div",
-        { class: "vane-drone-col" },
-        withMod(l, "rate", rate, () => lane(id).rate, rateShort, {
-          rateFree: l.rateSnap === "free",
-        }),
-        snapToggles(RATE_SNAPS, l.rateSnap, (v) => set({ rateSnap: v }), "rate-snap"),
-      ),
-      h(
-        "div",
-        { class: "vane-drone-col" },
-        withMod(l, "note", note, () => (lane(id).note + 1) / 2, noteShort, {
-          half: true,
-          steps: scaleSteps,
-        }),
-        scale
-          ? snapToggles(
-              [
-                { id: "scale" as const, label: "In scale" },
-                { id: "chromatic" as const, label: "Chromatic" },
-              ],
-              l.noteSnap,
-              (v) => set({ noteSnap: v }),
-              "note-snap",
-            )
-          : h("span", { class: "vane-sub" }, "Chromatic (no scale)"),
-      ),
-      h(
-        "div",
-        { class: "vane-drone-col" },
-        withMod(
-          l,
-          "gate",
-          gate,
-          () => lane(id).gate,
-          (v) => `${Math.round(10 + v * 90)}%`,
-        ),
-      ),
-    ),
-    h(
-      "div",
-      { class: "vane-drone-grid vane-drone-rule" },
-      h(
-        "div",
-        { class: "vane-drone-key" },
-        h("span", { class: "vane-label vane-sub" }, "Filter"),
+    laneHead(l, droneHeadSub(l), [modToggle]),
+    laneSection({
+      ...specs[0],
+      label: "Pitch & pulse",
+      body: [
         h(
           "div",
-          { class: "vane-snap" },
-          ...DRONE_FILTERS.map((f) =>
-            quietToggle(f.label, f.id === l.filter, `filter-${f.id}`, () => {
-              set({ filter: f.id });
-              pushFilter(lane(id));
+          { class: "vane-drone-grid" },
+          h(
+            "div",
+            { class: "vane-drone-key" },
+            h("span", { class: "vane-label vane-sub" }, "Key"),
+            h("div", { class: "vane-pair" }, rootPick, octPick),
+            h("span", { class: "vane-label vane-sub" }, "Scale (optional)"),
+            scalePick,
+            nowNote,
+          ),
+          h(
+            "div",
+            { class: "vane-drone-col" },
+            withMod(l, "rate", rate, () => lane(id).rate, rateShort, {
+              rateFree: l.rateSnap === "free",
             }),
+            snapToggles(RATE_SNAPS, l.rateSnap, (v) => set({ rateSnap: v }), "rate-snap"),
+          ),
+          h(
+            "div",
+            { class: "vane-drone-col" },
+            withMod(l, "note", note, () => (lane(id).note + 1) / 2, noteShort, {
+              half: true,
+              steps: scaleSteps,
+            }),
+            scale
+              ? snapToggles(
+                  [
+                    { id: "scale" as const, label: "In scale" },
+                    { id: "chromatic" as const, label: "Chromatic" },
+                  ],
+                  l.noteSnap,
+                  (v) => set({ noteSnap: v }),
+                  "note-snap",
+                )
+              : h("span", { class: "vane-sub" }, "Chromatic (no scale)"),
+          ),
+          h(
+            "div",
+            { class: "vane-drone-col" },
+            withMod(
+              l,
+              "gate",
+              gate,
+              () => lane(id).gate,
+              (v) => `${Math.round(10 + v * 90)}%`,
+            ),
           ),
         ),
+      ],
+    }),
+    laneSection({
+      ...specs[1],
+      label: "Filter",
+      body: [
         h(
-          "p",
-          { class: "vane-note" },
-          canFilter
-            ? `Moves ${target}'s own filter (its Filter, Resonance and High-pass) while it plays.`
-            : l.target
-              ? `${target} has no filter VANE can move: sends only.`
-              : "Choose an instrument for the Drone.",
+          "div",
+          { class: "vane-drone-grid vane-drone-rule" },
+          h(
+            "div",
+            { class: "vane-drone-key" },
+            h("span", { class: "vane-label vane-sub" }, "Filter"),
+            h(
+              "div",
+              { class: "vane-snap" },
+              ...DRONE_FILTERS.map((f) =>
+                quietToggle(f.label, f.id === l.filter, `filter-${f.id}`, () => {
+                  set({ filter: f.id });
+                  pushFilter(lane(id));
+                }),
+              ),
+            ),
+            h(
+              "p",
+              { class: "vane-note" },
+              canFilter
+                ? `Moves ${target}'s own filter (its Filter, Resonance and High-pass) while it plays.`
+                : l.target
+                  ? `${target} has no filter VANE can move: sends only.`
+                  : "Choose an instrument for the Drone.",
+            ),
+          ),
+          withMod(l, "cutoff", cutoff, () => lane(id).cutoff, cutText),
+          withMod(l, "reso", reso, () => lane(id).reso, pct),
+          h("div", {}),
         ),
-      ),
-      withMod(l, "cutoff", cutoff, () => lane(id).cutoff, cutText),
-      withMod(l, "reso", reso, () => lane(id).reso, pct),
-      h("div", {}),
-    ),
-    h(
-      "div",
-      { class: "vane-drone-grid vane-drone-rule" },
-      h(
-        "div",
-        { class: "vane-drone-key" },
-        h("span", { class: "vane-label vane-sub" }, "Sends"),
+      ],
+    }),
+    laneSection({
+      ...specs[2],
+      label: "Sends",
+      body: [
         h(
-          "p",
-          { class: "vane-note" },
-          !canSend
-            ? "This Studio can't set sends from VANE yet."
-            : target
-              ? `${target}'s sends in the Mix: A · Reverb, B · Delay.`
-              : "Choose an instrument for the Drone.",
+          "div",
+          { class: "vane-drone-grid vane-drone-rule" },
+          h(
+            "div",
+            { class: "vane-drone-key" },
+            h("span", { class: "vane-label vane-sub" }, "Sends"),
+            h(
+              "p",
+              { class: "vane-note" },
+              !canSend
+                ? "This Studio can't set sends from VANE yet."
+                : target
+                  ? `${target}'s sends in the Mix: A · Reverb, B · Delay.`
+                  : "Choose an instrument for the Drone.",
+            ),
+          ),
+          withMod(l, "reverb", reverb, () => lane(id).reverb, sendText),
+          withMod(l, "delay", delay, () => lane(id).delay, sendText),
+          withMod(l, "level", level, () => lane(id).level, levelText),
         ),
-      ),
-      withMod(l, "reverb", reverb, () => lane(id).reverb, sendText),
-      withMod(l, "delay", delay, () => lane(id).delay, sendText),
-      withMod(l, "level", level, () => lane(id).level, levelText),
-    ),
-    delayTimeRow(lane(id)),
-    ...insertsSection(l),
+      ],
+    }),
+    laneSection({ ...specs[3], label: "Delay · B time", body: [delayTimeRow(lane(id))] }),
+    laneSection({ ...specs[4], label: "Inserts", body: insertsSection(l) }),
   );
 }
 
@@ -2333,6 +2583,12 @@ function refreshDelayTime(): void {
   const focused = (document.activeElement as HTMLElement | null)?.dataset.vane;
   const next = delayTimeRow(l);
   el.replaceWith(next);
+  const d = host?.mixDelay?.() ?? null;
+  updateSection(detail, {
+    kind: "drone-delay",
+    use: !!d && l.delay > 0.001,
+    summary: d ? delaySummary(l, d) : "This Studio can't show Delay B's time yet",
+  });
   if (focused?.startsWith("delay-time-"))
     next.querySelector<HTMLElement>(`[data-vane="${focused}"]`)?.focus();
 }
@@ -2675,6 +2931,34 @@ function drawWeave(): void {
     const sounding = t.running && notes.some((s) => s.beat <= now && s.beat + s.length > now);
     const sw = table.querySelector<HTMLElement>(`.vane-row[data-lane="${l.id}"] .vane-swatch`);
     if (sw && sw.hasAttribute("data-on") !== sounding) sw.toggleAttribute("data-on", sounding);
+    // The selected lane's Notes (arp) or Pitch & pulse (Drone) section: in use while it plays, blinking with its notes;
+    // an arp's line says what it plays now.
+    if (l.id === state.selected) {
+      const panel = l.kind === "drone" ? detail : openLane;
+      const kind = l.kind === "drone" ? "drone-pitch" : "arp-notes";
+      const mark = panel.querySelector<HTMLElement>(`.vane-sec[data-sec="${kind}"] .vane-sec-mark`);
+      if (mark) {
+        const moving = mark.hasAttribute("data-moving");
+        const use = (t.running && !l.mute) || moving;
+        if (mark.hasAttribute("data-on") !== use) mark.toggleAttribute("data-on", use);
+        if (mark.hasAttribute("data-lit") !== sounding) mark.toggleAttribute("data-lit", sounding);
+      }
+      if (l.kind === "arp") {
+        const sum = openLane.querySelector('.vane-sec[data-sec="arp-notes"] .vane-sec-sum');
+        const cur = notes.filter((s) => s.beat <= now).at(-1);
+        const sentence = laneSentence(l, poolOf(l).length)
+          .map((p) => p.text)
+          .join("");
+        const text =
+          t.running && cur
+            ? (() => {
+                const st = stepInBar(l, cur.beat);
+                return `Playing · now ${noteName(cur.note)} · step ${st.n} of ${st.of} · ${sentence}`;
+              })()
+            : sentence;
+        if (sum && sum.textContent !== text) sum.textContent = text;
+      }
+    }
   }
 }
 
