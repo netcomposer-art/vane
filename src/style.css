@@ -1470,3 +1470,37 @@
     display: none;
   }
 }
+
+/* The Inserts, one row each (Peter, 2026-12-03, his mock): the card on the left, its dials beside it when open. */
+.vane-ins-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nc-ui-space-24);
+}
+.vane-ins-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr);
+  column-gap: var(--nc-ui-space-48);
+  align-items: start;
+}
+.vane-ins-row > .vane-insert {
+  padding-top: var(--nc-ui-space-8);
+}
+.vane-ins-row .vane-insert-dials {
+  grid-column: auto;
+}
+.vane-insert-more {
+  padding-top: var(--nc-ui-space-12);
+}
+@media (max-width: 900px) {
+  .vane-ins-row {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--nc-ui-space-16);
+  }
+}
+
+/* The EQ card: the Mix's own 5-band graph (Peter, 2026-12-03: "show the 5-band graphic UI used in ASTRID"). */
+.vane-ins-eq {
+  width: 100%;
+  min-height: calc(var(--nc-ui-space-64) * 2.6);
+}
