@@ -1504,3 +1504,18 @@
   width: 100%;
   min-height: calc(var(--nc-ui-space-64) * 2.6);
 }
+/* Bigger dots, and the whole plot takes a press (the nearest band's dot): it reads as something to drag. */
+.vane-ins-eq {
+  --nc-ui-eq-node-size: var(--nc-ui-space-12);
+}
+/* The graph and its dots carry help text, and the kit's [data-nc-help] rule gave them the "?" cursor, which read as
+   "not something to drag" (Peter, 2026-12-04). A hand to grab here; the help still shows on hover. */
+.vane-ins-eq[data-nc-help],
+.vane-ins-eq .nc-eq-plot,
+.vane-ins-eq .nc-eq-node[data-nc-help] {
+  cursor: grab;
+  touch-action: none;
+}
+.vane-ins-eq .nc-eq-node[data-drag="true"] {
+  cursor: grabbing;
+}

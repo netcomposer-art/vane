@@ -3035,17 +3035,12 @@ function insertsSection(l: LaneState): HTMLElement[] {
     h("span", { class: "vane-ins-node" }, "Mix · sends A, B"),
   );
   // One row per Insert (Peter, 2026-12-03, his mock: "Arrange the hacks for a Lane like this"): its card on the left,
-  // its dials beside it when open.
+  // its dials beside it, always shown (Peter, 2026-12-04: "Don't make the user click Dials").
   const rows = h(
     "div",
     { class: "vane-ins-rows" },
     ...list.map((ins, n) =>
-      h(
-        "div",
-        { class: "vane-ins-row" },
-        insertCard(l, ins, n),
-        ...(insertsDials.has(`${l.id}|${ins.ref}`) ? [insertBlock(l, ins, n)] : []),
-      ),
+      h("div", { class: "vane-ins-row" }, insertCard(l, ins, n), insertBlock(l, ins, n)),
     ),
   );
   return [
@@ -3054,11 +3049,7 @@ function insertsSection(l: LaneState): HTMLElement[] {
     rows,
   ];
 }
-/** Which Inserts show their dials (by lane and Insert): closed by default. */
-const insertsDials = new Set<string>();
 function insertCard(l: LaneState, ins: StudioInsert, n: number): HTMLElement {
-  const key = `${l.id}|${ins.ref}`;
-  const open = insertsDials.has(key);
   const lid = l.id;
   const now = () => (insertsOf(lane(lid)) ?? []).find((x) => x.ref === ins.ref) ?? ins;
   const words = h("p", { class: "vane-ins-words" }, insertWords(ins.type, dialValues(ins)));
@@ -3077,12 +3068,6 @@ function insertCard(l: LaneState, ins: StudioInsert, n: number): HTMLElement {
       h("span", { class: "vane-mono vane-sub" }, String(n + 1).padStart(2, "0")),
       h("span", { class: "vane-insert-name" }, ins.label),
       ...(ins.bypass ? [h("span", { class: "vane-sub" }, "bypassed")] : []),
-      h("span", { class: "vane-detail-gap" }),
-      quietToggle(open ? "Dials ▾" : "Dials ▸", open, `ins-dials-${n}`, () => {
-        if (open) insertsDials.delete(key);
-        else insertsDials.add(key);
-        paintDetail();
-      }),
     );
   const refreshText = (x: StudioInsert) => {
     const w = insertWords(x.type, dialValues(x));
@@ -3100,6 +3085,7 @@ function insertCard(l: LaneState, ins: StudioInsert, n: number): HTMLElement {
     let current = eq;
     const wrap = renderEqGraph(current, () => current);
     wrap.classList.add("vane-ins-eq");
+    grabNearestBand(wrap);
     const target = l.target as string;
     eqGraphs.push({
       wrap,
@@ -3145,6 +3131,53 @@ function insertCard(l: LaneState, ins: StudioInsert, n: number): HTMLElement {
   );
 }
 
+/**
+ * A press anywhere on the EQ's plot takes the nearest band's dot (Peter, 2026-12-04: "user can click and drag the bands
+ * in the visual"): the press is handed to that dot, which then drags as if it had been hit, so the 8 px dot is not the
+ * only way in.
+ */
+function grabNearestBand(wrap: HTMLElement): void {
+  wrap.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.button !== 0 || !event.isTrusted) return;
+      const t = event.target as Element | null;
+      if (!t?.closest(".nc-eq-plot") || t.closest(".nc-eq-node")) return;
+      let best: HTMLElement | null = null;
+      let far = Number.POSITIVE_INFINITY;
+      for (const n of wrap.querySelectorAll<HTMLElement>(".nc-eq-node")) {
+        const r = n.getBoundingClientRect();
+        if (!r.width) continue;
+        const d = Math.hypot(
+          r.left + r.width / 2 - event.clientX,
+          r.top + r.height / 2 - event.clientY,
+        );
+        if (d < far) {
+          far = d;
+          best = n;
+        }
+      }
+      if (!best) return;
+      event.preventDefault();
+      event.stopPropagation();
+      best.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          pointerId: event.pointerId,
+          pointerType: event.pointerType,
+          isPrimary: event.isPrimary,
+          button: event.button,
+          buttons: event.buttons,
+          clientX: event.clientX,
+          clientY: event.clientY,
+          shiftKey: event.shiftKey,
+        }),
+      );
+    },
+    true,
+  );
+}
 function insertBlock(l: LaneState, ins: StudioInsert, n: number): HTMLElement {
   const moreKey = `${l.id}|${ins.ref}`;
   const more = ins.dials.filter((d) => d.more);
