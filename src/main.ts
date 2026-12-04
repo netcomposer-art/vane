@@ -698,6 +698,7 @@ function apply(next: VaneState, rebuild = true): void {
   save();
   sync();
   reportUses();
+  syncKeysRoute();
   if (rebuild) paint();
   else if (view === "lanes") {
     refreshOpen();
@@ -1218,6 +1219,7 @@ function selectLane(id: number): void {
   paintOpen();
   paintDetail();
   placeOpen();
+  syncKeysRoute();
   if (row && before !== undefined) {
     const settle = () => {
       const dy = screenTop(row) - before;
@@ -1669,7 +1671,13 @@ function arpHeadSub(l: LaneState): string {
   const from = poolPhrase(l)
     .replace(/^the /, "")
     .replace(/^./, (ch) => ch.toUpperCase());
-  return `${l.target ? `Plays ${targetName(l.target)}` : "Plays nothing yet"} · ${from} · ${pool.length} note${pool.length === 1 ? "" : "s"} · ${LANE_RATES.find((r) => r.value === l.interval)?.short ?? ""} · ${l.barBeats}/${l.beatUnit}`;
+  return `${l.target ? `Plays ${targetName(l.target)}` : "Plays nothing yet"} · ${from} · ${pool.length} note${pool.length === 1 ? "" : "s"} · ${LANE_RATES.find((r) => r.value === l.interval)?.short ?? ""} · ${l.barBeats}/${l.beatUnit}${keysHint(l)}`;
+}
+/** A Keys lane: where your keys go ("your keys and MIDI play Synth"). */
+function keysHint(l: LaneState): string {
+  if (l.source !== "keys" || !host?.playKeysOn) return "";
+  const to = l.keysFrom ?? l.target;
+  return to ? ` · your keys and MIDI play ${targetName(to)}` : " · choose an instrument to play it";
 }
 function paintOpen(): void {
   const l = lane(state.selected);
@@ -4141,6 +4149,53 @@ function paintStatus(): void {
           : "Play plays VANE's lanes alone. The Studio's Play plays everything.";
   statusLine.textContent = `${where}  ${place ? `${laneLabel(state, l)} · step ${place.steps.toLocaleString()}` : ""}`;
 }
+// ---- Keys lanes played from VANE (Peter, 2026-12-03: "If I'm in a Lane and it's in Keys mode, I should be able to
+// play the keyboard and hear the instrument it is targeting"). While a Keys lane is selected on the Lanes view, the
+// Studio hands VANE's computer keys and MIDI keys to the instrument the lane listens to (its Keys from, else its own
+// instrument): it plays them, reports them as played, and the lane arpeggiates what is held.
+
+let keysRoutedTo: string | null = null;
+/** Where the selected lane's keys are played, or null (not a Keys lane, or no instrument). */
+function keysTarget(): string | null {
+  if (view !== "lanes") return null;
+  const l = state.lanes.find((x) => x.id === state.selected);
+  if (!l || l.kind !== "arp" || l.source !== "keys") return null;
+  return l.keysFrom ?? l.target ?? null;
+}
+function syncKeysRoute(): void {
+  const to = keysTarget();
+  if (to === keysRoutedTo) return;
+  keysRoutedTo = to;
+  try {
+    host?.playKeysOn?.(to);
+  } catch {
+    // an older Studio
+  }
+}
+/** Keys typed inside VANE's own frame go where the Studio's would (not into a field or a list being typed in). */
+const typesHere = (t: EventTarget | null) => {
+  const el = t as HTMLElement | null;
+  if (!el?.tagName) return false;
+  if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
+  if (el.tagName !== "INPUT") return false;
+  const type = (el as HTMLInputElement).type;
+  return !["range", "button", "checkbox", "radio", "submit"].includes(type);
+};
+for (const type of ["keydown", "keyup"] as const)
+  document.addEventListener(type, (e) => {
+    if (!keysRoutedTo || !host?.forwardKey) return;
+    if (type === "keydown" && (e.ctrlKey || e.metaKey || e.isComposing || typesHere(e.target)))
+      return;
+    const taken = host.forwardKey(type, {
+      code: e.code,
+      key: e.key,
+      shiftKey: e.shiftKey,
+      altKey: e.altKey,
+      repeat: e.repeat,
+    });
+    if (taken) e.preventDefault();
+  });
+
 function paint(): void {
   for (const [v, b] of viewButtons) b.setAttribute("aria-current", v === view ? "page" : "false");
   lanesView.hidden = view !== "lanes";
@@ -4157,6 +4212,7 @@ function paint(): void {
   else paintMod();
   paintStatus();
   addButton.disabled = state.lanes.length >= MAX_LANES;
+  syncKeysRoute();
 }
 
 sync();
