@@ -105,6 +105,8 @@ export interface StudioHost {
   onMixDelay?(listener: (delay: { beats: number; feedback: number } | null) => void): () => void;
   /** An instrument's Inserts in the Mix (its channel's Hacks): every effect, every dial (nc-studio ModuleInsert). */
   mixInserts?(instance: string): StudioInsert[] | null;
+  /** An EQ Insert's graph: the Mix's own nc-ui eqGraph control (bands, the exact curve, the spectrum). */
+  mixInsertEqGraph?(instance: string, ref: string): unknown | null;
   setMixInsert?(
     instance: string,
     ref: string,

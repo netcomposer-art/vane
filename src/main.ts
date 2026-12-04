@@ -34,7 +34,13 @@ import {
   sanitizeHitsMessage,
 } from "@netcomposer/nc-notes";
 import { parseSituationMessage } from "@netcomposer/nc-situation";
-import { createSlider } from "@netcomposer/nc-ui";
+import {
+  type EqGraphControl,
+  createSlider,
+  paintEqGraph,
+  patchEqGraph,
+  renderEqGraph,
+} from "@netcomposer/nc-ui";
 import { type HitShapeHandle, createHitShape } from "@netcomposer/nc-ui/hit-shape";
 import {
   CHORD_KINDS,
@@ -2263,6 +2269,8 @@ interface SeePart {
   last: string;
 }
 let seeParts: SeePart[] = [];
+/** The EQ cards' graphs: re-read and repainted when the EQ's dials change or the card resizes. */
+let eqGraphs: { wrap: HTMLElement; key: string; keyNow: () => string; refresh: () => void }[] = [];
 const seeWords = new Map<string, HTMLElement>();
 function seeColors(): SeeColors {
   if (!colors) readColors();
@@ -2288,7 +2296,15 @@ function seePart(
   return cv;
 }
 function drawDroneSee(): void {
-  if (!seeParts.length || detail.hidden) return;
+  if (detail.hidden) return;
+  for (const g of eqGraphs) {
+    if (!g.wrap.isConnected || !g.wrap.clientWidth) continue;
+    const k = g.keyNow();
+    if (k === g.key) continue;
+    g.key = k;
+    g.refresh();
+  }
+  if (!seeParts.length) return;
   if (seeParts.some((p) => !p.cv.isConnected))
     seeParts = seeParts.filter((p) => p.cv.isConnected || !p.last);
   for (const part of seeParts) {
@@ -2664,6 +2680,7 @@ function paintDronePanel(l: LaneState): void {
   const canFilter = !!source?.sendControls && !!l.target && /^astrid-synth/.test(l.target);
   const specs = droneSpecs(l);
   seeParts = [];
+  eqGraphs = [];
   seeWords.clear();
   const lid = l.id;
   const cur = () => lane(lid);
@@ -3053,23 +3070,7 @@ function insertCard(l: LaneState, ins: StudioInsert, n: number): HTMLElement {
       .map((d) => `${d.label.toLowerCase()} ${d.text}`)
       .join(" · ");
   nums.textContent = numsOf(ins);
-  const pic = seePart(
-    "vane-ins-pic",
-    () => JSON.stringify(now().dials.map((d) => d.value)),
-    (cv) => {
-      const x = now();
-      drawInsert(cv, seeColors(), x.type, dialValues(x));
-      const w = insertWords(x.type, dialValues(x));
-      if (words.textContent !== w) words.textContent = w;
-      const nm = numsOf(x);
-      if (nums.textContent !== nm) nums.textContent = nm;
-    },
-  );
-  pic.setAttribute("role", "img");
-  pic.setAttribute("aria-label", `${ins.label}: what it does to the sound`);
-  return h(
-    "div",
-    { class: "vane-ins-card", "data-insert": ins.type },
+  const cardHead = () =>
     h(
       "div",
       { class: "vane-ins-card-head" },
@@ -3082,7 +3083,62 @@ function insertCard(l: LaneState, ins: StudioInsert, n: number): HTMLElement {
         else insertsDials.add(key);
         paintDetail();
       }),
-    ),
+    );
+  const refreshText = (x: StudioInsert) => {
+    const w = insertWords(x.type, dialValues(x));
+    if (words.textContent !== w) words.textContent = w;
+    const nm = numsOf(x);
+    if (nums.textContent !== nm) nums.textContent = nm;
+  };
+  // The EQ (Peter, 2026-12-03: "For EQ - show the 5-band graphic UI used in ASTRID"): the Mix's own graph, its five
+  // nodes to drag, its curve and spectrum; the Studio hands the control (mixInsertEqGraph).
+  const eq =
+    ins.type === "eq" && l.target
+      ? (host?.mixInsertEqGraph?.(l.target, ins.ref) as EqGraphControl | null | undefined)
+      : null;
+  if (eq) {
+    let current = eq;
+    const wrap = renderEqGraph(current, () => current);
+    wrap.classList.add("vane-ins-eq");
+    const target = l.target as string;
+    eqGraphs.push({
+      wrap,
+      key: "",
+      keyNow: () => `${JSON.stringify(now().dials.map((d) => d.value))}|${wrap.clientWidth}`,
+      refresh: () => {
+        const next = host?.mixInsertEqGraph?.(target, ins.ref) as EqGraphControl | null | undefined;
+        if (next) {
+          current = next;
+          patchEqGraph(wrap, current);
+        }
+        paintEqGraph(wrap);
+        refreshText(now());
+      },
+    });
+    return h(
+      "div",
+      { class: "vane-ins-card", "data-insert": ins.type },
+      cardHead(),
+      wrap,
+      words,
+      nums,
+    );
+  }
+  const pic = seePart(
+    "vane-ins-pic",
+    () => JSON.stringify(now().dials.map((d) => d.value)),
+    (cv) => {
+      const x = now();
+      drawInsert(cv, seeColors(), x.type, dialValues(x));
+      refreshText(x);
+    },
+  );
+  pic.setAttribute("role", "img");
+  pic.setAttribute("aria-label", `${ins.label}: what it does to the sound`);
+  return h(
+    "div",
+    { class: "vane-ins-card", "data-insert": ins.type },
+    cardHead(),
     pic,
     words,
     nums,
