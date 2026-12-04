@@ -1356,3 +1356,117 @@
 .vane-shape-stops {
   padding-top: var(--nc-ui-space-4);
 }
+
+/* A Drone you can see (Peter, 2026-12-03, mockup "VANE — a Drone you can see", approved as drawn): each section opens
+   on its sentence and a picture of the sound; its closed line carries a thumbnail. */
+.vane-see {
+  display: grid;
+  grid-template-columns: calc(var(--nc-ui-space-64) * 4.6) minmax(0, 1fr);
+  gap: var(--nc-ui-space-32);
+  align-items: center;
+  padding: var(--nc-ui-space-8) 0 var(--nc-ui-space-20);
+}
+.vane-see-words {
+  margin: 0;
+  font-size: var(--nc-ui-font-size-md);
+  line-height: var(--nc-ui-leading-body);
+  color: var(--nc-ui-text);
+}
+.vane-see-pic {
+  display: block;
+  width: 100%;
+  height: calc(var(--nc-ui-space-64) * 3.2);
+  background: var(--nc-ui-surface-raised);
+  border: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+}
+.vane-see-pitch {
+  height: calc(var(--nc-ui-space-64) * 3.4);
+}
+.vane-see-room {
+  width: calc(var(--nc-ui-space-64) * 4.6);
+  height: calc(var(--nc-ui-space-64) * 2.6);
+}
+.vane-see-echoes {
+  height: calc(var(--nc-ui-space-64) * 1.8);
+  background: transparent;
+  border: 0;
+}
+.vane-sec-line[data-thumb] {
+  grid-template-columns:
+    var(--nc-ui-space-20) calc(var(--nc-ui-space-64) * 3) var(--nc-ui-space-14) calc(
+      var(--nc-ui-space-64) *
+      2
+    )
+    minmax(0, 1fr) auto;
+}
+.vane-sec-thumb {
+  display: block;
+  width: calc(var(--nc-ui-space-64) * 2);
+  height: var(--nc-ui-space-24);
+}
+.vane-mod-pic {
+  display: block;
+  width: 100%;
+  height: var(--nc-ui-space-16);
+  margin-top: var(--nc-ui-space-4);
+}
+.vane-ins-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nc-ui-space-10);
+  margin: var(--nc-ui-space-12) 0 var(--nc-ui-space-16);
+  font-size: var(--nc-ui-font-size-xs);
+  color: var(--nc-ui-text-sub);
+}
+.vane-ins-node {
+  padding: var(--nc-ui-space-6) var(--nc-ui-space-12);
+  border: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+}
+.vane-ins-node[data-on] {
+  border-color: var(--vane-tone-1);
+  color: var(--nc-ui-text);
+}
+.vane-ins-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--nc-ui-space-20);
+  margin-bottom: var(--nc-ui-space-16);
+}
+.vane-ins-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nc-ui-space-10);
+  padding: var(--nc-ui-space-16);
+  background: var(--nc-ui-surface-raised);
+  border: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+  min-width: 0;
+}
+.vane-ins-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--nc-ui-space-10);
+}
+.vane-ins-pic {
+  display: block;
+  width: 100%;
+  height: calc(var(--nc-ui-space-64) * 1.9);
+}
+.vane-ins-words {
+  margin: 0;
+  font-size: var(--nc-ui-font-size-sm);
+  line-height: var(--nc-ui-leading-body);
+  color: var(--nc-ui-text);
+}
+.vane-ins-nums {
+  font-size: var(--nc-ui-font-size-2xs);
+}
+@media (max-width: 900px) {
+  .vane-see,
+  .vane-ins-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vane-sec-line[data-thumb] .vane-sec-thumb {
+    display: none;
+  }
+}
