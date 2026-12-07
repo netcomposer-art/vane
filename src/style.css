@@ -13,10 +13,9 @@
   --vane-parchment: color-mix(in srgb, var(--vane-brass) 14%, var(--nc-ui-module-bg-stack-1));
   --vane-wash: color-mix(in srgb, var(--vane-indigo) 9%, transparent);
   --vane-row-pad: var(--nc-ui-space-20);
-  --vane-grid: minmax(calc(var(--nc-ui-space-64) * 2), 1.1fr)
-    minmax(calc(var(--nc-ui-space-64) * 3), 1.6fr) minmax(var(--nc-ui-space-64), 0.55fr)
-    minmax(var(--nc-ui-space-48), 0.45fr) minmax(0, 5fr)
-    minmax(calc(var(--nc-ui-space-64) * 2), 1.1fr);
+  /* The open lane's seven controls and its Level, and every lane's row under them, share these columns (Peter,
+     2026-12-06: a picture sits right over its own slider, and each lane's values under them). */
+  --vane-grid: repeat(7, minmax(0, 1fr)) calc(var(--nc-ui-space-64) * 2.4);
 }
 /* Dark: the weaker tones sink into the background, so they start higher. */
 :root[data-nc-theme="dark"] {
@@ -145,6 +144,62 @@
   padding-block: var(--vane-row-pad);
   border-bottom: var(--nc-ui-hairline) solid var(--nc-ui-divider);
   box-shadow: inset var(--nc-ui-border-thick) 0 0 transparent;
+}
+/* A row: its name line across, then its seven values, then Level, M, S. */
+.vane-row {
+  row-gap: var(--nc-ui-space-8);
+  cursor: pointer;
+}
+.vane-row .vane-who {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: var(--nc-ui-space-14);
+}
+.vane-plays-to {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--nc-ui-space-6);
+  font-size: var(--nc-ui-font-size-sm);
+  color: var(--nc-ui-text);
+}
+.vane-row-sub {
+  font-size: var(--nc-ui-font-size-xs);
+}
+.vane-row .vane-row-cell {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--nc-ui-space-8);
+}
+.vane-row-pic {
+  flex: none;
+  width: var(--nc-ui-space-48);
+  height: var(--nc-ui-space-16);
+}
+.vane-row-pic .vane-pic-line {
+  stroke: var(--vane-lane, var(--vane-tone-1));
+}
+.vane-row-pic .vane-pic-on {
+  fill: var(--vane-lane, var(--vane-tone-1));
+}
+.vane-row-val,
+.vane-row-level {
+  font-family: var(--nc-ui-font-readout);
+  font-size: var(--nc-ui-font-size-2xs);
+  color: var(--nc-ui-text-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.vane-row .vane-mix {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.vane-row[data-muted] .vane-row-cell {
+  opacity: var(--nc-ui-opacity-40);
 }
 .vane-row:nth-of-type(odd) {
   background: var(--nc-ui-module-bg-stack-1);
@@ -522,8 +577,8 @@
   font-size: var(--nc-ui-font-size-sm);
   color: var(--nc-ui-text);
 }
-.vane-drone-sum {
-  grid-column: 2 / span 4;
+.vane-row .vane-drone-sum {
+  grid-column: 1 / 8;
   display: flex;
   align-items: baseline;
   gap: var(--nc-ui-space-16);
@@ -1521,4 +1576,84 @@
 }
 .vane-ins-eq .nc-eq-node[data-drag="true"] {
   cursor: grabbing;
+}
+
+/* ---------------------------------------------------------------- the open lane (Peter, 2026-12-06)
+   Mockup "VANE — the open lane, redesigned", approved "do it": the lane's own line holds where it plays, from what,
+   Rate and Time; the notes are a strip with the sentence beside; each control is a column, its picture right over its
+   own slider, on the same columns as the lanes below. */
+.vane-arp-head {
+  gap: var(--nc-ui-space-14) var(--nc-ui-space-24);
+}
+.vane-field {
+  display: flex;
+  align-items: center;
+  gap: var(--nc-ui-space-8);
+}
+.vane-field .nc-select {
+  min-width: 0;
+  width: auto;
+}
+.vane-shape-panel[hidden] {
+  display: none;
+}
+.vane-open .vane-open-top {
+  grid-template-columns: minmax(0, 1fr) calc(var(--nc-ui-space-64) * 5.6);
+  align-items: center;
+}
+.vane-open .vane-open-roll {
+  height: calc(var(--nc-ui-space-64) * 2.2);
+}
+.vane-controls {
+  display: grid;
+  grid-template-columns: var(--vane-grid);
+  column-gap: var(--nc-ui-space-24);
+  /* on the table's columns: the panel's padding and edge bar give way to the rows' */
+  margin-inline: calc(var(--nc-ui-space-16) - var(--nc-ui-space-28) - var(--nc-ui-hairline))
+    calc(var(--nc-ui-space-16) - var(--nc-ui-space-24) - var(--nc-ui-hairline));
+  padding-top: var(--nc-ui-space-16);
+  border-top: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+}
+.vane-ctl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nc-ui-space-6);
+  min-width: 0;
+  padding: var(--nc-ui-space-6);
+  margin: calc(var(--nc-ui-space-6) * -1);
+  border-radius: var(--nc-ui-radius-xs);
+}
+.vane-ctl[data-hot],
+.vane-ctl:hover {
+  background: var(--vane-wash);
+}
+.vane-ctl-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.vane-ctl-pic {
+  cursor: ew-resize;
+  touch-action: none;
+}
+.vane-ctl-pic .vane-pic {
+  display: block;
+  height: var(--nc-ui-space-48);
+}
+.vane-ctl .vane-open-word {
+  min-height: calc(var(--nc-ui-font-size-sm) * 2.6);
+}
+.vane-ctl-mix {
+  padding-left: var(--nc-ui-space-16);
+  border-left: var(--nc-ui-hairline) solid var(--nc-ui-divider);
+}
+.vane-open-key[data-hot] {
+  background: var(--vane-wash);
+}
+@media (max-width: 900px) {
+  /* ui-guard: allow the open lane's narrow layout */
+  .vane-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: var(--nc-ui-space-20);
+  }
 }
