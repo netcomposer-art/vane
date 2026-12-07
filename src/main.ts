@@ -651,7 +651,7 @@ function syncDriver(): void {
 const keys = new Keys();
 /** Each Keys lane's readout: the notes it plays from now. */
 function paintHeld(): void {
-  for (const el of table.querySelectorAll<HTMLElement>(".vane-held")) {
+  for (const el of openLane.querySelectorAll<HTMLElement>(".vane-held")) {
     const l = state.lanes.find((x) => String(x.id) === el.dataset.lane);
     if (!l) continue;
     const notes = keys.notes(l.keysFrom, l.hold);
@@ -896,22 +896,30 @@ app.append(
 
 // ------------------------------------------------------------------------------------------------- lanes
 
-/** The kit slider, shaded by its column (slider-ramp-1…7) with its fill drawn up to its value. */
-function laneSlider(l: LaneState, key: SliderKey, index: number): HTMLElement {
-  const format: Record<SliderKey, (v: number) => string> = {
-    shape: (v) => shapeReadout(l, v),
-    // Short enough for the column (Living lanes: the open lane says them in full).
-    density: (v) => {
-      const per = stepsPerBar(lane(l.id));
+/** A slider's short value: under its slider and in the lanes table ("6/8", "2 oct"). */
+function sliderShort(l: LaneState, key: SliderKey, v: number = l[key]): string {
+  switch (key) {
+    case "shape":
+      return shapeReadout(l, v);
+    case "density": {
+      const per = stepsPerBar(l);
       const hits = Math.round(v * per);
       return hits >= per ? "all" : hits <= 0 ? "silent" : `${hits}/${per}`;
-    },
-    range: (v) => `${+(1 + v * 3).toFixed(1)} oct`,
-    rotate: (v) => (v <= 0.001 ? "start" : pct(v)),
-    gate: (v) => `${Math.round(10 + v * 90)}%`,
-    velocity: (v) => v.toFixed(2),
-    accent: (v) => (v <= 0.001 ? "none" : `+${Math.round(v * 100)}%`),
-  };
+    }
+    case "range":
+      return `${+(1 + v * 3).toFixed(1)} oct`;
+    case "rotate":
+      return v <= 0.001 ? "start" : pct(v);
+    case "gate":
+      return `${Math.round(10 + v * 90)}%`;
+    case "velocity":
+      return v.toFixed(2);
+    case "accent":
+      return v <= 0.001 ? "none" : `+${Math.round(v * 100)}%`;
+  }
+}
+/** The kit slider, shaded by its column (slider-ramp-1…7) with its fill drawn up to its value. */
+function laneSlider(l: LaneState, key: SliderKey, index: number): HTMLElement {
   const s = createSlider({
     id: `lane-${l.id}-${key}`,
     label: key[0].toUpperCase() + key.slice(1),
@@ -919,7 +927,7 @@ function laneSlider(l: LaneState, key: SliderKey, index: number): HTMLElement {
     max: 1,
     step: 0.001,
     value: l[key],
-    format: format[key],
+    format: (v) => sliderShort(lane(l.id), key, v),
     onInput: (v) => {
       paintFill(s.el, v);
       setLane(l.id, { [key]: v } as Partial<LaneState>, false);
@@ -928,7 +936,6 @@ function laneSlider(l: LaneState, key: SliderKey, index: number): HTMLElement {
   s.el.classList.add("vane-slider");
   s.el.style.setProperty("--vane-ramp", `var(--nc-ui-slider-ramp-${index + 1})`);
   paintFill(s.el, l[key]);
-  s.el.append(h("span", { class: "vane-knob", "aria-hidden": "true" }, `K${index + 1}`));
   return s.el;
 }
 function paintFill(el: HTMLElement, v: number): void {
@@ -956,26 +963,8 @@ function laneTone(l: LaneState): number {
   );
 }
 
-function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
-  const selected = l.id === state.selected;
-  const name = h(
-    "button",
-    {
-      class: "vane-name",
-      type: "button",
-      "aria-pressed": selected ? "true" : "false",
-      title: "Double-click to rename",
-    },
-    h("span", { class: "vane-swatch", "aria-hidden": "true" }),
-    laneLabel(state, l),
-  );
-  name.addEventListener("dblclick", () => rename(l.id, name));
-  name.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === "F2") {
-      e.preventDefault();
-      rename(l.id, name);
-    }
-  });
+/** Where an arp lane plays from, its Rate and Time (Peter, 2026-12-06: in the open lane's own line). */
+function arpPickers(l: LaneState, list: StudioNotesTarget[]): HTMLElement[] {
   const plays = list.length
     ? select(
         "vane-plays",
@@ -1106,6 +1095,22 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
       setLane(l.id, { barBeats: b, beatUnit: u });
     },
   );
+  const field = (label: string, ...els: HTMLElement[]) =>
+    h("div", { class: "vane-field" }, h("span", { class: "vane-label vane-sub" }, label), ...els);
+  return [
+    field("Plays", plays),
+    field(
+      "From",
+      ...(l.source === "keys"
+        ? [sourcePick, fromPick, holdButton, held]
+        : [sourcePick, rootPick, kindPick, octavePick]),
+    ),
+    field("Rate", rate),
+    field("Time", time),
+  ];
+}
+/** A lane's Level, Mute and Solo (the open lane's last column). */
+function laneMix(l: LaneState): HTMLElement {
   const level = createSlider({
     id: `lane-${l.id}-level`,
     label: "Level",
@@ -1121,6 +1126,16 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
   });
   level.el.classList.add("vane-slider", "vane-level");
   paintFill(level.el, l.level);
+  return h(
+    "div",
+    { class: "vane-ctl vane-ctl-mix" },
+    h("div", { class: "vane-ctl-head" }, h("span", { class: "vane-label" }, "Level")),
+    level.el,
+    h("div", { class: "vane-pair" }, ...muteSolo(l)),
+  );
+}
+function muteSolo(l: LaneState): HTMLButtonElement[] {
+  const n = state.lanes.indexOf(l) + 1;
   const toggle = (text: string, on: boolean, flip: () => void, label: string) => {
     const b = h(
       "button",
@@ -1135,6 +1150,75 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
     b.addEventListener("click", flip);
     return b;
   };
+  return [
+    toggle("M", l.mute, () => setLane(l.id, { mute: !l.mute }), `Mute lane ${n}`),
+    toggle("S", l.solo, () => setLane(l.id, { solo: !l.solo }), `Solo lane ${n}`),
+  ];
+}
+/** The lane's line in the table: where it plays from and how fast. */
+function rowSub(l: LaneState): string {
+  if (l.kind === "drone") return "Drone";
+  const from =
+    l.source === "keys"
+      ? "Keys"
+      : poolPhrase(l)
+          .replace(/^the /, "")
+          .replace(/^./, (ch) => ch.toUpperCase());
+  const rate = l.clock
+    ? hitRateLabel(l.clock)
+    : (LANE_RATES.find((r) => r.value === l.interval)?.short ?? "");
+  return `${from} · ${rate} · ${l.barBeats}/${l.beatUnit}`;
+}
+/** One value in the lanes table: its picture, small, and its short word, under the open lane's control. */
+function rowCell(l: LaneState, k: SliderKey, n: number): HTMLElement {
+  return h(
+    "div",
+    { class: "vane-cell vane-row-cell", "data-key": k },
+    picSvg(l, k, n, "vane-row-pic", true),
+    h("span", { class: "vane-row-val" }, sliderShort(l, k)),
+  );
+}
+/** A lane's row in place: its values and line follow a slider (the row itself stays). */
+function refreshRow(l: LaneState): void {
+  const row = table.querySelector<HTMLElement>(`.vane-row[data-lane="${l.id}"]`);
+  if (!row) return;
+  const n = poolOf(l).length;
+  for (const cell of row.querySelectorAll<HTMLElement>(".vane-row-cell")) {
+    const k = cell.dataset.key as SliderKey;
+    cell.replaceWith(rowCell(l, k, n));
+  }
+  const sub = row.querySelector(".vane-row-sub");
+  if (sub && sub.textContent !== rowSub(l)) sub.textContent = rowSub(l);
+  const lv = row.querySelector(".vane-row-level");
+  if (lv && lv.textContent !== levelText(l.level)) lv.textContent = levelText(l.level);
+}
+
+/**
+ * A lane's row (Peter, 2026-12-06: "the tiny lane control adjusters … not aligned with their respective graphic
+ * representations above … deeply confusing"; mockup "VANE — the open lane, redesigned", approved "do it"): its name
+ * line, then its seven values in the open lane's seven columns, then Level, Mute, Solo. The open lane holds the
+ * controls; a click anywhere on a row opens it.
+ */
+function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
+  const selected = l.id === state.selected;
+  const name = h(
+    "button",
+    {
+      class: "vane-name",
+      type: "button",
+      "aria-pressed": selected ? "true" : "false",
+      title: "Double-click to rename",
+    },
+    h("span", { class: "vane-swatch", "aria-hidden": "true" }),
+    laneLabel(state, l),
+  );
+  name.addEventListener("dblclick", () => rename(l.id, name));
+  name.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === "F2") {
+      e.preventDefault();
+      rename(l.id, name);
+    }
+  });
   const remove = h(
     "button",
     {
@@ -1146,22 +1230,7 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
   );
   remove.setAttribute("title", "Delete lane");
   remove.addEventListener("click", () => deleteLane(l.id));
-
-  const arpCells = () => [
-    h(
-      "div",
-      { class: "vane-cell vane-notes" },
-      ...(l.source === "keys"
-        ? [
-            h("div", { class: "vane-pair vane-keys" }, sourcePick, fromPick),
-            h("div", { class: "vane-keys-held" }, holdButton, held),
-          ]
-        : [h("div", { class: "vane-pair" }, sourcePick, rootPick, octavePick), kindPick]),
-    ),
-    h("div", { class: "vane-cell" }, rate),
-    h("div", { class: "vane-cell" }, time),
-    h("div", { class: "vane-cell vane-sliders" }, ...SLIDERS.map((k, i) => laneSlider(l, k, i))),
-  ];
+  const n = poolOf(l).length;
   const row = h(
     "div",
     {
@@ -1176,44 +1245,33 @@ function laneRow(l: LaneState, list: StudioNotesTarget[]): HTMLElement {
       { class: "vane-cell vane-who" },
       name,
       h(
-        "div",
+        "span",
         { class: "vane-plays-to" },
         h("span", { class: "vane-to", "aria-hidden": "true" }),
-        l.kind === "drone" ? dronePlays(l, list) : plays,
+        l.kind === "drone"
+          ? dronePlays(l, list)
+          : h(
+              "span",
+              { class: "vane-row-plays" },
+              l.target ? targetName(l.target) : host ? "Plays nothing" : "Studio only",
+            ),
       ),
+      h("span", { class: "vane-sub vane-row-sub" }, rowSub(l)),
     ),
     ...(l.kind === "drone"
       ? [
           h(
             "div",
             { class: "vane-cell vane-drone-sum" },
-            h("span", { class: "vane-drone-kind" }, "Drone"),
             h("span", { class: "vane-sub" }, droneSummary(l)),
           ),
         ]
-      : []),
-    ...(l.kind === "drone" ? [] : arpCells()),
+      : SLIDERS.map((k) => rowCell(l, k, n))),
     h(
       "div",
       { class: "vane-cell vane-mix" },
-      level.el,
-      h(
-        "div",
-        { class: "vane-pair" },
-        toggle(
-          "M",
-          l.mute,
-          () => setLane(l.id, { mute: !l.mute }),
-          `Mute lane ${state.lanes.indexOf(l) + 1}`,
-        ),
-        toggle(
-          "S",
-          l.solo,
-          () => setLane(l.id, { solo: !l.solo }),
-          `Solo lane ${state.lanes.indexOf(l) + 1}`,
-        ),
-        remove,
-      ),
+      h("span", { class: "vane-row-level", "data-vane": "row-level" }, levelText(l.level)),
+      h("div", { class: "vane-pair" }, ...muteSolo(l), remove),
     ),
   );
   // Anywhere in the row selects the lane (Peter, 2026-12-01), without rebuilding it under the pointer.
@@ -1348,15 +1406,7 @@ function paintTable(): void {
   const head = h(
     "div",
     { class: "vane-head", "aria-hidden": "true" },
-    h("span", {}, "Lane · Plays"),
-    h("span", {}, "Notes"),
-    h("span", {}, "Rate"),
-    h("span", {}, "Time"),
-    h(
-      "span",
-      { class: "vane-head-sliders" },
-      ...SLIDERS.map((k) => h("span", {}, k[0].toUpperCase() + k.slice(1))),
-    ),
+    ...SLIDERS.map((k) => h("span", {}, k[0].toUpperCase() + k.slice(1))),
     h("span", {}, "Level · M · S"),
   );
   table.replaceChildren(head, ...state.lanes.map((l) => laneRow(l, list)));
@@ -1431,52 +1481,100 @@ function sentenceEl(l: LaneState): HTMLElement {
     p.append(
       part.key ? h("span", { class: "vane-open-key", "data-key": part.key }, part.text) : part.text,
     );
+  for (const w of p.querySelectorAll<HTMLElement>(".vane-open-key")) {
+    w.addEventListener("pointerenter", () => lightKey(w.dataset.key ?? null));
+    w.addEventListener("pointerleave", () => lightKey(null));
+  }
   return p;
 }
-function picturesEl(l: LaneState): HTMLElement {
+/** A slider's picture (lane-words' sliderPicture) as SVG. */
+function picSvg(l: LaneState, k: SliderKey, n: number, cls: string, quiet = false): SVGElement {
+  const pic = sliderPicture(l, k, n);
+  const art = svg("svg", { viewBox: "0 0 120 40", class: cls });
+  if (quiet) art.setAttribute("aria-hidden", "true");
+  else {
+    art.setAttribute("role", "img");
+    art.setAttribute("aria-label", pic.label);
+  }
+  if (pic.path) art.append(svg("path", { d: pic.path, class: "vane-pic-line" }));
+  for (const m of pic.marks)
+    art.append(
+      svg("rect", {
+        x: m.x.toFixed(1),
+        y: m.y.toFixed(1),
+        width: m.w.toFixed(1),
+        height: m.h.toFixed(1),
+        class: m.on ? "vane-pic-on" : "vane-pic-off",
+      }),
+    );
+  return art;
+}
+/** The words a control sets, lit in the sentence while you point at it (and the control, at its words). */
+function lightKey(key: string | null): void {
+  for (const el of openLane.querySelectorAll<HTMLElement>("[data-key]"))
+    el.toggleAttribute("data-hot", key !== null && el.dataset.key === key);
+}
+/** A picture is a handle too: press and drag across it to set its slider. */
+function dragPicture(el: HTMLElement, id: number, k: SliderKey): void {
+  const setAt = (x: number) => {
+    const box = el.getBoundingClientRect();
+    if (!box.width) return;
+    const input = document.getElementById(`lane-${id}-${k}`) as HTMLInputElement | null;
+    if (!input) return;
+    input.value = String(Math.min(1, Math.max(0, (x - box.left) / box.width)));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    el.dataset.drag = "true";
+    setAt(e.clientX);
+    document.getElementById(`lane-${id}-${k}`)?.focus({ preventScroll: true });
+  });
+  el.addEventListener("pointermove", (e) => {
+    if (el.hasPointerCapture(e.pointerId)) setAt(e.clientX);
+  });
+  const end = () => delete el.dataset.drag;
+  el.addEventListener("pointerup", end);
+  el.addEventListener("pointercancel", end);
+}
+/**
+ * The open lane's controls (Peter, 2026-12-06, mockup "VANE — the open lane, redesigned"): one column each, its name
+ * and knob, its picture, its word, and its own slider right under it; Level, Mute and Solo last.
+ */
+function controlsEl(l: LaneState): HTMLElement {
   const n = poolOf(l).length;
   return h(
     "div",
-    { class: "vane-open-pics" },
+    { class: "vane-controls" },
     ...SLIDERS.map((k, i) => {
-      const pic = sliderPicture(l, k, n);
-      const art = svg("svg", {
-        viewBox: "0 0 120 40",
-        role: "img",
-        "aria-label": pic.label,
-        class: "vane-pic",
-      });
-      if (pic.path) art.append(svg("path", { d: pic.path, class: "vane-pic-line" }));
-      for (const m of pic.marks)
-        art.append(
-          svg("rect", {
-            x: m.x.toFixed(1),
-            y: m.y.toFixed(1),
-            width: m.w.toFixed(1),
-            height: m.h.toFixed(1),
-            class: m.on ? "vane-pic-on" : "vane-pic-off",
-          }),
-        );
-      const cell = h(
-        "button",
-        {
-          class: "vane-open-pic",
-          type: "button",
-          "data-vane": `pic-${k}`,
-          title: `${k[0].toUpperCase()}${k.slice(1)}: go to its slider`,
-        },
-        h(
-          "span",
-          { class: "vane-open-pic-head" },
-          h("span", { class: "vane-label" }, k[0].toUpperCase() + k.slice(1)),
-          h("span", { class: "vane-sub" }, `K${i + 1}`),
-        ),
-        art,
-        h("span", { class: "vane-open-word" }, sliderWord(l, k, n)),
+      const pic = h(
+        "div",
+        { class: "vane-ctl-pic", "data-vane": `pic-${k}`, "aria-hidden": "true" },
+        picSvg(l, k, n, "vane-pic", true),
       );
-      cell.addEventListener("click", () => document.getElementById(`lane-${l.id}-${k}`)?.focus());
-      return cell;
+      dragPicture(pic, l.id, k);
+      const col = h(
+        "div",
+        { class: "vane-ctl", "data-key": k },
+        h(
+          "div",
+          { class: "vane-ctl-head" },
+          h("span", { class: "vane-label" }, k[0].toUpperCase() + k.slice(1)),
+          h("span", { class: "vane-sub vane-ctl-knob" }, `K${i + 1}`),
+        ),
+        pic,
+        h("span", { class: "vane-open-word" }, sliderWord(l, k, n)),
+        laneSlider(l, k, i),
+      );
+      col.addEventListener("pointerenter", () => lightKey(k));
+      col.addEventListener("pointerleave", () => lightKey(null));
+      col.addEventListener("focusin", () => lightKey(k));
+      col.addEventListener("focusout", () => lightKey(null));
+      return col;
     }),
+    laneMix(l),
   );
 }
 /** Put the open lane and its Shape line directly above the selected lane's row (the first: above the table). */
@@ -1587,6 +1685,25 @@ function updateSection(root: HTMLElement, spec: Omit<SectionSpec, "body" | "labe
   const mv = sec.querySelector(".vane-sec-moving");
   if (mv && mv.textContent !== (spec.moving ?? "")) mv.textContent = spec.moving ?? "";
 }
+/** Undo (while there is one), Clear lane, Delete lane: the end of a lane's line. */
+function headActions(l: LaneState): HTMLElement[] {
+  return [
+    ...(undo
+      ? [
+          h("span", { class: "vane-sub" }, undo.label),
+          textButton("Undo", "undo", () => {
+            if (!undo) return;
+            const back = undo.state;
+            window.clearTimeout(undo.timer);
+            undo = null;
+            apply(back);
+          }),
+        ]
+      : []),
+    textButton("Clear lane", "clear", clearSelected),
+    textButton("Delete lane", "delete", () => deleteLane(l.id)),
+  ];
+}
 /** The lane's always-shown line: who it is, where it plays, what it's doing; Open all / Close all, Undo, Clear, Delete. */
 function laneHead(l: LaneState, sub: string, extra: HTMLElement[] = []): HTMLElement {
   const panel = () => (l.kind === "drone" ? detail : openLane);
@@ -1612,20 +1729,47 @@ function laneHead(l: LaneState, sub: string, extra: HTMLElement[] = []): HTMLEle
     h("span", { class: "vane-detail-gap" }),
     all,
     ...extra,
-    ...(undo
-      ? [
-          h("span", { class: "vane-sub" }, undo.label),
-          textButton("Undo", "undo", () => {
-            if (!undo) return;
-            const back = undo.state;
-            window.clearTimeout(undo.timer);
-            undo = null;
-            apply(back);
-          }),
-        ]
-      : []),
-    textButton("Clear lane", "clear", clearSelected),
-    textButton("Delete lane", "delete", () => deleteLane(l.id)),
+    ...headActions(l),
+  );
+}
+/** An arp lane's line: its name, where it plays and from what, Rate, Time, Shape moves through; Undo, Clear, Delete. */
+function arpHead(l: LaneState, now: HTMLElement, shape: HTMLElement): HTMLElement {
+  const shapeOpen = openSections.has("arp-shape");
+  const toggle = h(
+    "button",
+    {
+      class: "vane-text-btn vane-shape-toggle",
+      type: "button",
+      "data-vane": "sec-arp-shape",
+      "aria-expanded": String(shapeOpen),
+    },
+    `Shape moves through ${shapeOpen ? "▾" : "▸"}`,
+  );
+  shape.hidden = !shapeOpen;
+  toggle.addEventListener("click", () => {
+    const open = shape.hidden;
+    shape.hidden = !open;
+    if (open) openSections.add("arp-shape");
+    else openSections.delete("arp-shape");
+    saveSections();
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.textContent = `Shape moves through ${open ? "▾" : "▸"}`;
+  });
+  return h(
+    "div",
+    { class: "vane-lane-head vane-arp-head" },
+    h(
+      "span",
+      { class: "vane-open-name" },
+      h("span", { class: "vane-swatch", "aria-hidden": "true" }),
+      laneLabel(state, l),
+    ),
+    ...arpPickers(l, targets()),
+    toggle,
+    h("span", { class: "vane-sub vane-lane-head-sub" }, keysHint(l).replace(/^ · /, "")),
+    h("span", { class: "vane-detail-gap" }),
+    now,
+    ...headActions(l),
   );
 }
 const ARP_SECTIONS = ["arp-notes", "arp-controls", "arp-shape"];
@@ -1693,13 +1837,6 @@ function arpSpecs(l: LaneState): Omit<SectionSpec, "body" | "label">[] {
     },
   ];
 }
-function arpHeadSub(l: LaneState): string {
-  const pool = poolOf(l);
-  const from = poolPhrase(l)
-    .replace(/^the /, "")
-    .replace(/^./, (ch) => ch.toUpperCase());
-  return `${l.target ? `Plays ${targetName(l.target)}` : "Plays nothing yet"} · ${from} · ${pool.length} note${pool.length === 1 ? "" : "s"} · ${LANE_RATES.find((r) => r.value === l.interval)?.short ?? ""} · ${l.barBeats}/${l.beatUnit}${keysHint(l)}`;
-}
 /** A Keys lane: where your keys go ("your keys and MIDI play Synth"). */
 function keysHint(l: LaneState): string {
   if (l.source !== "keys" || !host?.playKeysOn) return "";
@@ -1721,46 +1858,43 @@ function paintOpen(): void {
   });
   const now = h("span", { class: "vane-sub vane-open-now", "data-vane": "open-now" });
   const words = h("div", { class: "vane-open-said" }, sentenceEl(l));
-  const pics = picturesEl(l);
-  const [notes, controls, shape] = arpSpecs(l);
+  const pics = controlsEl(l);
+  const shape = h("div", { class: "vane-shape-panel" }, shapeStops(l));
   openLane.style.setProperty("--vane-lane", `var(--vane-tone-${laneTone(l)})`);
   openLane.replaceChildren(
-    laneHead(l, arpHeadSub(l)),
-    laneSection({
-      ...notes,
-      label: "Notes",
-      body: [
-        h(
-          "div",
-          { class: "vane-open-top" },
-          roll,
-          h(
-            "div",
-            { class: "vane-open-words" },
-            h("span", { class: "vane-label vane-sub" }, "What it's doing"),
-            words,
-            now,
-          ),
-        ),
-      ],
-    }),
-    laneSection({ ...controls, label: "Controls", body: [pics] }),
-    laneSection({ ...shape, label: "Shape moves through", body: [shapeStops(l)] }),
+    arpHead(l, now, shape),
+    shape,
+    h(
+      "div",
+      { class: "vane-open-top" },
+      roll,
+      h(
+        "div",
+        { class: "vane-open-words" },
+        h("span", { class: "vane-label vane-sub" }, "What it's doing"),
+        words,
+      ),
+    ),
+    pics,
   );
   open = { id: l.id, roll, now, words, pics };
+  queueMicrotask(paintHeld);
 }
-/** A slider moved (or a Mod, Keys): the sentence, pictures and section lines follow; the roll keeps drawing. */
+/** A slider moved (or a Mod, Keys): the sentence, pictures, words and the lane's row follow; sliders and roll stay. */
 function refreshOpen(): void {
+  for (const l of state.lanes) if (l.kind === "arp") refreshRow(l);
   if (!open) return;
   const l = state.lanes.find((x) => x.id === open?.id);
   if (!l || l.kind !== "arp") return;
   open.words.replaceChildren(sentenceEl(l));
-  const pics = picturesEl(l);
-  open.pics.replaceWith(pics);
-  open.pics = pics;
-  for (const spec of arpSpecs(l).slice(1)) updateSection(openLane, spec);
-  const sub = openLane.querySelector(".vane-lane-head-sub");
-  if (sub) sub.textContent = arpHeadSub(l);
+  const n = poolOf(l).length;
+  for (const col of open.pics.querySelectorAll<HTMLElement>(".vane-ctl[data-key]")) {
+    const k = col.dataset.key as SliderKey;
+    col.querySelector(".vane-ctl-pic")?.replaceChildren(picSvg(l, k, n, "vane-pic", true));
+    const word = col.querySelector(".vane-open-word");
+    const said = sliderWord(l, k, n);
+    if (word && word.textContent !== said) word.textContent = said;
+  }
 }
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 let openPreview: { key: string; steps: { beat: number; length: number; note: number }[] } = {
@@ -2648,14 +2782,8 @@ function paintDronePanel(l: LaneState): void {
   });
   const level = catchSlider("drone-level", "Level", l.level, 6, levelText, (v) => {
     set({ level: v }, false);
-    const row = document.getElementById(`lane-${id}-level`) as HTMLInputElement | null;
-    if (row) {
-      row.value = String(v);
-      const field = row.closest<HTMLElement>(".nc-field");
-      if (field) paintFill(field, v);
-      const out = field?.querySelector(".nc-readout");
-      if (out) out.textContent = levelText(v);
-    }
+    const row = table.querySelector(`.vane-row[data-lane="${id}"] .vane-row-level`);
+    if (row) row.textContent = levelText(v);
   });
   level.classList.add("vane-level");
   const rateShort = (v: number) => {
